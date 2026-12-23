@@ -1,30 +1,80 @@
-const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
-export function poseOf(p,hand){
-  const palm=distance(p[0],p[9])
-  if(palm<.025)return ''
-  // Use the native detector coordinates. Only the preview is mirrored in CSS.
-  // The signed wrist/index/pinky triangle survives in-plane hand rotation.
-  if(hand && hand.score>=.65){
-    const [w,i,l]=[p[0],p[5],p[17]]
-    const area=(i.x-w.x)*(l.y-w.y)-(l.x-w.x)*(i.y-w.y)
-    const facing=area/(palm*palm)*(hand.categoryName==='Right'?1:-1)
-    if(facing>.27)return '手背快转'
-    if(Math.abs(facing)<.17)return '移动'
+const clamp=x=>Math.max(0,Math.min(1,x))
+const sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z})
+const length=v=>Math.hypot(v.x,v.y,v.z)
+const distance=(a,b)=>length(sub(a,b))
+const range=(value,start,end)=>clamp((value-start)/(end-start))
+
+// Local hand geometry is independent of the hand's position in the video.
+// The preview alone is mirrored. Positive facing means the back of the hand.
+export function measureHand(result,aspect=4/3){
+  const screen=result.landmarks[0],hand=result.handedness[0]?.[0]
+  if(!screen || !hand || hand.score<.60)return null
+  const p=result.worldLandmarks?.[0]??screen.map(v=>({x:v.x,y:v.y/aspect,z:v.z??0}))
+  const across=sub(p[17],p[5]),up=sub(p[9],p[0])
+  const normal={
+    x:up.y*across.z-up.z*across.y,
+    y:up.z*across.x-up.x*across.z,
+    z:up.x*across.y-up.y*across.x
   }
-  const extended=[8,12,16,20].filter(i=>distance(p[i],p[0])>distance(p[i-2],p[0])*1.17).length
-  if(distance(p[4],p[8])<palm*.33 && extended>=2)return '捏合'
-  if(extended>=3)return '张掌'
-  if(extended===0)return '握拳'
-  return '移动'
+  const size=length(normal),palm=length(up)
+  if(size<1e-6 || palm<1e-4)return null
+  const facing=normal.z/size*(hand.categoryName==='Right'?1:-1)
+  if(facing>.12){
+    const tilt=range(facing,.12,.97)
+    return {mode:'spin',value:tilt*tilt*(2-tilt)}
+  }
+  // Keep the current shape while the wrist passes through edge-on.
+  if(facing>-.22)return {mode:'hold',value:0}
+  // The fraction of each finger's bone length that extends past its knuckle
+  // changes smoothly as the joints curl. Fan distance adds fine control.
+  const fingers=[5,9,13,17].map(i=>{
+    const bones=distance(p[i],p[i+1])+distance(p[i+1],p[i+2])+distance(p[i+2],p[i+3])
+    const reach=distance(p[0],p[i+3])-distance(p[0],p[i])
+    return range(reach/Math.max(bones,1e-6),-.045,.92)
+  })
+  const extension=fingers.reduce((a,b)=>a+b,0)/4
+  const fan=range(distance(p[8],p[20])/length(across),.98,1.85)
+  const spread=range(extension*(.83+.17*fan),.035,.956)
+  const pinch=distance(p[4],p[8])/palm
+  return {mode:'spread',value:spread,pinch,canWish:fingers[1]+fingers[2]+fingers[3]>1.68}
 }
-export function handControl({toast,scatter,rotate,spin,celebrate}){
+
+// Filter measurement noise without imposing the old three-frame delay on
+// every change. Only pinching is an event, with separate enter/exit distances.
+export function gestureFilter(){
+  let mode='',value=0,last=0,pinchAt=null,pinched=false
+  return (sample,now)=>{
+    if(!sample){
+      mode='';pinchAt=null;pinched=false
+      return null
+    }
+    if(sample.canWish && sample.pinch<(pinchAt===null ? .29 : .43)){
+      pinchAt??=now
+      const wish=!pinched && now-pinchAt>=120
+      if(wish)pinched=true
+      return {mode:'pinch',value:0,wish}
+    }
+    pinchAt=null;pinched=false
+    const diff=Math.abs(sample.value-value)
+    if(sample.mode!==mode || now-last>280)value=sample.value
+    else if(diff>.014 || sample.value===0 || sample.value===1){
+      const response=11+24*clamp(diff*3)
+      value+=(sample.value-value)*(1-Math.exp(-response*(now-last)/1000))
+      if(Math.abs(sample.value-value)<.009)value=sample.value
+    }
+    last=now;mode=sample.mode
+    return {mode,value}
+  }
+}
+export function handControl({toast,control,celebrate}){
   const button=document.getElementById('gesture'),preview=document.getElementById('tracking')
   const video=preview.querySelector('video'),label=document.getElementById('pose')
   const ctx=document.getElementById('skeleton').getContext('2d')
   let generation=0,active=false,frame=0,worker,detector,controller,timer
   const edges=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]
   function stop(){
-    spin(false)
+    control(null)
+    label.style.removeProperty('--level')
     active=false;generation++;cancelAnimationFrame(frame)
     clearTimeout(timer)
     controller?.abort()
@@ -58,24 +108,29 @@ export function handControl({toast,scatter,rotate,spin,celebrate}){
     button.setAttribute('aria-pressed','true')
     button.setAttribute('aria-label','关闭手势控制')
     toast('正在开启手势，仅在本机识别')
-    let previous='',stable=0,lastPose='',lastX=null,lastTime=0,lastVideo=-1,lastWish=-Infinity
+    const filter=gestureFilter()
+    let lastTime=0,lastVideo=-1,lastWish=-Infinity,tracking=false
+    function release(){
+      if(!tracking)return
+      tracking=false
+      filter(null)
+      control(null)
+      overlay(null)
+      label.style.removeProperty('--level')
+      label.textContent='请将手掌放进画面'
+    }
     function process(result,now){
-      const p=result.landmarks[0]
-      overlay(p)
-      const pose=p?poseOf(p,result.handedness[0]?.[0]):''
-      stable=pose===previous?stable+1:1
-      previous=pose
-      if(!pose){spin(false);label.textContent='请将手掌放进画面';lastX=null;lastPose='';return}
-      const x=p[9].x
-      if(pose!=='手背快转' && lastX!==null && Math.abs(x-lastX)<.18)rotate((lastX-x)*6)
-      lastX=x
-      if(stable<3||lastPose===pose)return
-      spin(pose==='手背快转')
-      lastPose=pose
-      label.textContent=pose
-      if(pose==='张掌')scatter(1)
-      if(pose==='握拳')scatter(0)
-      if(pose==='捏合' && now-lastWish>1800){celebrate();lastWish=now}
+      const signal=filter(measureHand(result,video.videoWidth/video.videoHeight||4/3),now)
+      if(!signal){release();return}
+      tracking=true
+      overlay(result.landmarks[0])
+      const {mode,value}=signal
+      control(signal)
+      const percent=Math.round(value*100)
+      const text=mode==='spread'?'散开 '+percent+'%':mode==='spin'?'转速 '+percent+'%':mode==='pinch'?'捏合许愿':'保持姿态'
+      if(label.textContent!==text)label.textContent=text
+      label.style.setProperty('--level',value)
+      if(signal.wish && now-lastWish>1800){celebrate();lastWish=now}
     }
     let busy=false,ready=false,seenFrame=false,requestedAt=0
     const current=()=>generation===id
@@ -142,7 +197,7 @@ export function handControl({toast,scatter,rotate,spin,celebrate}){
     function loop(now){
       if(!current())return
       try{
-        if(ready && !busy && now-lastTime>75 && video.readyState>=2 && video.currentTime!==lastVideo){
+        if(ready && !busy && now-lastTime>50 && video.readyState>=2 && video.currentTime!==lastVideo){
           lastTime=now;lastVideo=video.currentTime
           if(!seenFrame)stage('识别首帧',16000)
           if(worker){
@@ -154,7 +209,7 @@ export function handControl({toast,scatter,rotate,spin,celebrate}){
             }).catch(()=>{if(worker===task)localDetector()})
           }else receive(detector.detectForVideo(video,now))
         }
-        if(now-lastTime>450 && lastPose){spin(false);lastPose='';stable=0;lastX=null}
+        if(now-lastTime>450)release()
         if(seenFrame && ((busy && now-requestedAt>7000)||now-lastTime>10000)){
           fail('摄像头画面中断');return
         }

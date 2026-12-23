@@ -71,7 +71,9 @@ h1{font:normal min(13.5vw,9.6vh,110px)/1.12 Script,cursive;margin:0;text-shadow:
 #tracking{position:fixed;left:var(--edge);bottom:calc(var(--bottom) + 64px);width:156px;border-radius:18px;text-align:center;overflow:hidden;font-size:11px;line-height:1.7;padding-bottom:10px;color:#e4d5d8;pointer-events:none}
 #tracking video,#skeleton{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1)}
 #skeleton{position:absolute;inset:0}
-#pose{font-size:14px;color:var(--ink);margin:6px 0 2px}
+#pose{font-size:13px;font-variant-numeric:tabular-nums;color:var(--ink);margin:6px 12px;position:relative;padding-bottom:6px}
+#pose:before,#pose:after{content:"";position:absolute;inset:auto 0 0;height:2px;border-radius:2px;background:#ffffff20}
+#pose:after{background:linear-gradient(90deg,rgb(var(--accent)),#ffe5b4);transform-origin:left;transform:scaleX(var(--level,0));transition:transform 100ms linear}
 [hidden]{display:none!important}
 @media(hover:hover){
   .circle:hover,#wish:hover{border-color:#ffead977;background-color:#ffecd921;transform:translateY(-1px)}

@@ -8,8 +8,8 @@ self.onmessage=async({data})=>{
       detector=await createDetector(message=>self.postMessage({message}))
       self.postMessage({ready:true})
     }else{
-      const {landmarks,handedness}=detector.detectForVideo(bitmap,time)
-      self.postMessage({landmarks,handedness})
+      const {landmarks,worldLandmarks,handedness}=detector.detectForVideo(bitmap,time)
+      self.postMessage({landmarks,worldLandmarks,handedness})
     }
   }catch(error){
     self.postMessage({error:error.message||'手势初始化失败'})

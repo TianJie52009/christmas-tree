@@ -12,7 +12,7 @@ const state={intro:0,time:2.8,theme:0,angle:0,turn:0,spread:0,dt:0,reduced:reduc
 await Promise.race([window.firstPlayback,new Promise(resolve=>setTimeout(resolve,450))])
 const draw=makeTree($('particles')), fx=$('effects').getContext('2d')
 let target=0,last=performance.now(),velocity=0,turn=0,drag=null,toastTimer,frameId
-let spinning=false,spinSpeed=0
+let handSpread=false,spinAmount=0,spinSpeed=0,spinPhase=0
 let dirty=true, resolutionLimit=2, slowFrames=0
 function resize(){
   dirty=true
@@ -50,6 +50,7 @@ colors.forEach((button,i)=>{
   button.onclick=()=>choose(i)
 })
 function scatter(value){
+  handSpread=false
   if(value===target)return
   if(state.intro<1)finishOpening()
   target=value
@@ -87,18 +88,25 @@ stage.onpointerup=e=>{
   if(!drag || !e.isPrimary)return
   const unlocked=unlockMusic()
   if(!drag.moved && !drag.unlock && !unlocked && state.intro===1){
-    if(!target && Math.hypot(e.clientX-state.w/2,e.clientY-state.center+state.unit*.5)<Math.max(28,state.unit*.085))celebrate()
-    else scatter(1-target)
+    if(target<.05 && Math.hypot(e.clientX-state.w/2,e.clientY-state.center+state.unit*.5)<Math.max(28,state.unit*.085))celebrate()
+    else scatter(target<.5?1:0)
   }
   if(e.timeStamp-drag.t>88)velocity=0
   drag=null
 }
 stage.onlostpointercapture=stage.onpointercancel=()=>{drag=null}
-stage.onclick=e=>{if(e.detail===0 && !unlockMusic() && state.intro===1)scatter(1-target)}
+stage.onclick=e=>{if(e.detail===0 && !unlockMusic() && state.intro===1)scatter(target<.5?1:0)}
 document.addEventListener('click',e=>{
   if(!e.target.closest('#music'))unlockMusic()
 })
-const hands=handControl({toast,scatter,celebrate,spin:on=>{spinning=on},rotate:dx=>{dirty=true;state.angle+=dx;turn+=dx}})
+function control(signal){
+  spinAmount=signal?.mode==='spin'?signal.value:0
+  if(state.intro<1 || drag || signal?.mode!=='spread')return
+  handSpread=true
+  target=signal.value
+  $('hint').classList.remove('visible')
+}
+const hands=handControl({toast,control,celebrate})
 $('gesture').onclick=hands.toggle
 const full=$('fullscreen')
 if(!document.fullscreenEnabled)full.hidden=true
@@ -134,6 +142,7 @@ function finishOpening(){
 $('replay').onclick=()=>{
   if(state.intro<1){clearFireworks();finishOpening();return}
   state.intro=0;state.spread=0;target=0;velocity=0;turn=0;state.angle=0
+  handSpread=false;spinPhase=0;spinSpeed=0
   clearFireworks()
   $('hint').classList.remove('visible')
   $('crown').style.setProperty('--starSize','0')
@@ -178,31 +187,41 @@ function frame(now){
     slowFrames=0
     resize()
   }
-  spinSpeed+=((spinning?4.9:0)-spinSpeed)*(1-Math.exp(-dt*(spinning?6:4.6)))
+  const requestedSpeed=state.intro===1 && !drag ? spinAmount*4.9 : 0
+  spinSpeed+=(requestedSpeed-spinSpeed)*(1-Math.exp(-dt*(requestedSpeed>spinSpeed?10:6)))
   if(!drag && spinSpeed>.005){
     const step=spinSpeed*dt
     state.angle+=step
-    if(target)turn=Math.atan2(Math.sin(turn+step),Math.cos(turn+step))
+    spinPhase=(spinPhase+step)%(2*Math.PI)
     dirty=true
   }
+  // Let the heart face the viewer again after the rotation coasts to a stop.
+  if(!spinAmount && spinSpeed<.12){
+    const rest=Math.round(spinPhase/Math.PI)*Math.PI
+    spinPhase+=(rest-spinPhase)*(1-Math.exp(-dt*2.4))
+    if(Math.abs(rest-spinPhase)<.001)spinPhase=rest
+  }
+  if(state.spread<.001)spinPhase=0
   if(!state.reduced){
     state.time+=dt
     if(!drag){
       velocity*=Math.exp(-3.7*dt)
       state.angle+=dt*(velocity+.114)
       turn+=dt*velocity
-      if(!spinning)turn*=Math.exp(-1.4*dt)
+      turn*=Math.exp(-1.4*dt)
     }
   }
-  if(state.reduced && !dirty && state.spread===target && state.turn===turn){
+  if(state.reduced && !dirty && state.spread===target && state.turn===turn+spinPhase){
     frameId=requestAnimationFrame(frame)
     return
   }
   dirty=false
-  state.turn=turn
-  const speed=state.reduced?1:dt*.77
+  state.turn=turn+spinPhase
   const before=state.spread
-  state.spread+=Math.max(-speed,Math.min(speed,target-state.spread))
+  const gap=target-before
+  if(state.reduced || Math.abs(gap)<.001)state.spread=target
+  else if(handSpread)state.spread+=gap*(1-Math.exp(-dt*15))
+  else state.spread+=Math.max(-dt*.77,Math.min(dt*.77,gap))
   if(before!==state.spread)$('crown').style.setProperty('--starSize',Math.max(0,1-state.spread*1.72))
   draw(state);paintEffects(fx,state)
   frameId=requestAnimationFrame(frame)
