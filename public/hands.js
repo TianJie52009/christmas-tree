@@ -1,20 +1,30 @@
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
-export function poseOf(p){
+export function poseOf(p,hand){
   const palm=distance(p[0],p[9])
   if(palm<.025)return ''
+  // Use the native detector coordinates. Only the preview is mirrored in CSS.
+  // The signed wrist/index/pinky triangle survives in-plane hand rotation.
+  if(hand && hand.score>=.65){
+    const [w,i,l]=[p[0],p[5],p[17]]
+    const area=(i.x-w.x)*(l.y-w.y)-(l.x-w.x)*(i.y-w.y)
+    const facing=area/(palm*palm)*(hand.categoryName==='Right'?1:-1)
+    if(facing>.27)return '手背快转'
+    if(Math.abs(facing)<.17)return '移动'
+  }
   const extended=[8,12,16,20].filter(i=>distance(p[i],p[0])>distance(p[i-2],p[0])*1.17).length
   if(distance(p[4],p[8])<palm*.33 && extended>=2)return '捏合'
   if(extended>=3)return '张掌'
   if(extended===0)return '握拳'
   return '移动'
 }
-export function handControl({toast,scatter,rotate,celebrate}){
+export function handControl({toast,scatter,rotate,spin,celebrate}){
   const button=document.getElementById('gesture'),preview=document.getElementById('tracking')
   const video=preview.querySelector('video'),label=document.getElementById('pose')
   const ctx=document.getElementById('skeleton').getContext('2d')
   let generation=0,active=false,frame=0,model=null,modelPromise=null
   const edges=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]
   function stop(){
+    spin(false)
     active=false;generation++;cancelAnimationFrame(frame)
     video.srcObject?.getTracks().forEach(t=>t.stop())
     video.srcObject=null;preview.hidden=true
@@ -53,16 +63,18 @@ export function handControl({toast,scatter,rotate,celebrate}){
     button.setAttribute('aria-label','关闭手势控制')
     toast('正在开启手势，仅在本机识别')
     let previous='',stable=0,lastPose='',lastX=null,lastTime=0,lastVideo=-1,lastWish=-Infinity
-    function process(p,now){
+    function process(result,now){
+      const p=result.landmarks[0]
       overlay(p)
-      const pose=p?poseOf(p):''
+      const pose=p?poseOf(p,result.handedness[0]?.[0]):''
       stable=pose===previous?stable+1:1
       previous=pose
-      if(!pose){label.textContent='请将手掌放进画面';lastX=null;lastPose='';return}
+      if(!pose){spin(false);label.textContent='请将手掌放进画面';lastX=null;lastPose='';return}
       const x=p[9].x
-      if(lastX!==null && Math.abs(x-lastX)<.18)rotate((lastX-x)*6)
+      if(pose!=='手背快转' && lastX!==null && Math.abs(x-lastX)<.18)rotate((lastX-x)*6)
       lastX=x
       if(stable<3||lastPose===pose)return
+      spin(pose==='手背快转')
       lastPose=pose
       label.textContent=pose
       if(pose==='张掌')scatter(1)
@@ -74,8 +86,9 @@ export function handControl({toast,scatter,rotate,celebrate}){
       try{
         if(now-lastTime>66 && video.readyState>=2 && video.currentTime!==lastVideo){
           lastTime=now;lastVideo=video.currentTime
-          process(model.detectForVideo(video,now).landmarks[0],now)
+          process(model.detectForVideo(video,now),now)
         }
+        if(now-lastTime>350 && lastPose){spin(false);lastPose='';stable=0;lastX=null}
         frame=requestAnimationFrame(loop)
       }catch{stop();toast('手势识别中断，点手掌重试')}
     }
@@ -99,4 +112,3 @@ export function handControl({toast,scatter,rotate,celebrate}){
   }
   return {toggle,stop}
 }
-

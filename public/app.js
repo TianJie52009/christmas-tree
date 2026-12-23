@@ -12,6 +12,7 @@ const state={intro:0,time:2.8,theme:0,angle:0,turn:0,spread:0,dt:0,reduced:reduc
 await Promise.race([window.firstPlayback,new Promise(resolve=>setTimeout(resolve,450))])
 const draw=makeTree($('particles')), fx=$('effects').getContext('2d')
 let target=0,last=performance.now(),velocity=0,turn=0,drag=null,toastTimer,frameId
+let spinning=false,spinSpeed=0
 let dirty=true, resolutionLimit=2, slowFrames=0
 function resize(){
   dirty=true
@@ -97,7 +98,7 @@ stage.onclick=e=>{if(e.detail===0 && !unlockMusic() && state.intro===1)scatter(1
 document.addEventListener('click',e=>{
   if(!e.target.closest('#music'))unlockMusic()
 })
-const hands=handControl({toast,scatter,celebrate,rotate:dx=>{dirty=true;state.angle+=dx;turn+=dx}})
+const hands=handControl({toast,scatter,celebrate,spin:on=>{spinning=on},rotate:dx=>{dirty=true;state.angle+=dx;turn+=dx}})
 $('gesture').onclick=hands.toggle
 const full=$('fullscreen')
 if(!document.fullscreenEnabled)full.hidden=true
@@ -160,13 +161,20 @@ function frame(now){
     slowFrames=0
     resize()
   }
+  spinSpeed+=((spinning?4.9:0)-spinSpeed)*(1-Math.exp(-dt*(spinning?6:4.6)))
+  if(!drag && spinSpeed>.005){
+    const step=spinSpeed*dt
+    state.angle+=step
+    if(target)turn=Math.atan2(Math.sin(turn+step),Math.cos(turn+step))
+    dirty=true
+  }
   if(!state.reduced){
     state.time+=dt
     if(!drag){
       velocity*=Math.exp(-3.7*dt)
       state.angle+=dt*(velocity+.114)
       turn+=dt*velocity
-      turn*=Math.exp(-1.4*dt)
+      if(!spinning)turn*=Math.exp(-1.4*dt)
     }
   }
   if(state.reduced && !dirty && state.spread===target && state.turn===turn){
