@@ -1,0 +1,6 @@
+.check/
+node_modules/
+.DS_Store
+Thumbs.db
+.wrangler/
+christmas-tree-web.zip
