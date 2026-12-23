@@ -111,33 +111,90 @@ void main(){
     p=mix(p,dest,f)+burst*vec3(sin(phase)*.28,cos(phase*2.)*.26,seed*.58);
     p.y+=.003*sin(phase+time*1.3)+f*.01*sin(phase+time);
   }
-  // Release each tier from a rotating plume just behind the rising spark.
-  float reveal=1., ignition=0.;
+  float reveal=1., ignition=0., approach=0.;
   if(opening<1.){
-    float layer=clamp((position.y+.45)/.92,0.,1.);
-    float age=opening-.65*layer-.065*seed;
+    float q=(opening-.236)/.764;
+    float depth=clamp((.465-position.y)/.905,0.,1.);
     if(base){
-      reveal=smoothstep(0.,.15,opening);
-      p.xz*=.24+.76*smoothstep(0.,.19,opening);
+      float contact=smoothstep(.776,.90,q);
+      reveal=contact;
+      p.xz*=.06+.94*contact;
+      ignition=sin(contact*3.14159);
     }else{
-      float settle=smoothstep(.012,.282,age);
-      float trail=1.-settle;
-      float orbit=spin+(1.-layer)*28.15+.35-trail*2.65+sin(phase)*trail*.61;
-      float radius=(.036+.43*(1.-layer))*(1.+trail*(seed-.33)*1.08);
-      vec3 plume=vec3(radius*sin(orbit),position.y-.14*trail+.08*sin(phase)*trail,radius*cos(orbit));
-      p=mix(plume,p,settle);
-      reveal=smoothstep(-.018,.095,age);
-      if(kind==3.)reveal*=settle*settle;
-      ignition=reveal*trail;
+      // Follow one point from the comet trail all the way to its branch.
+      // Left and right halves of the heart fold out into the matching wing.
+      float side=step(.5,seed);
+      float signX=side*2.-1.;
+      float u=fract(seed*2.);
+      float d=fract(seed*257.137);
+      float noise=fract(seed*1937.49);
+      float theta=3.14159265+seed*6.2831853;
+      float sy=13.*cos(theta)-5.*cos(2.*theta)-2.*cos(3.*theta)-cos(4.*theta);
+      vec3 trace=vec3(.337*pow(abs(sin(theta)),3.)*signX,sy*.021-.073,sin(theta)*.21);
+      trace.xy/=1.-trace.z*.38;
+      trace+=vec3(cos(phase),sin(phase),noise-.5)*(.006+d*.01);
+      float openWing=smoothstep(-.036+.038*d,.113+.024*noise,q);
+      float span=.008+.536*u;
+      float feather=floor(noise*19.)/19.;
+      float flap=.29+.45*sin(34.*q-1.96);
+      vec3 wings=vec3(signX*span,flap*span-.2+.115*sin(10.*span+.7+q*16.)+
+        (.23+.09*u)*(feather-.5)+.023*sin(phase),.27*(d-.5)+.15*sin(8.*span+q*20.));
+      wings.y+=span*span*.31;
+      wings.x*=.89+.10*sin(27.*q);
+      float exhale=sin(openWing*3.14159265);
+      vec3 stream=mix(trace,wings,openWing);
+      stream+=exhale*vec3(signX*(.065+.08*d),.11*cos(phase),.35*(noise-.4));
+      // Curl the leading edge inward, retaining the lateral velocity.
+      float pull=smoothstep(.123+.052*u+.022*d,.304+.051*noise,q);
+      float arc=sin(pull*3.14159265);
+      stream+=arc*vec3(.13*signX,.28*(.48-u),.16*cos(phase));
+      float lift=smoothstep(.315,.49,q);
+      float edge=floor(seed*10.);
+      float angleA=edge*.62831853, angleB=angleA+.62831853;
+      float odd=mod(edge,2.);
+      vec2 A=vec2(sin(angleA),cos(angleA))*mix(1.,.445,odd);
+      vec2 B=vec2(sin(angleB),cos(angleB))*mix(.445,1.,odd);
+      vec2 outline=mix(A,B,fract(seed*10.));
+      float skin=noise<.58?1.+.043*sin(phase):sqrt(d);
+      vec3 star=vec3(outline*skin,(1.-skin)*.55+cos(phase)*.045);
+      float yaw=(1.-smoothstep(.16,.345,q))*1.32+sin(lift*3.14159)*.65;
+      star.xz=mat2(cos(yaw),sin(yaw),-sin(yaw),cos(yaw))*star.xz;
+      star*=mix(.294,.039,lift);
+      star.y+=mix(-.028,.50,lift);
+      star.x+=sin(lift*6.28318)*.051;
+      vec3 gathered=mix(stream,star,pull);
+      // The travelling head shares the helix clock and projection with the ribbon.
+      float head=(q-.465)/.323;
+      float distanceToHead=head-depth;
+      float release=smoothstep(-.23,-.012,distanceToHead);
+      float settle=smoothstep(-.035,.225,distanceToHead-.032*noise);
+      float flight=clamp(head+(.014*d-.007),0.,1.);
+      float orbit=.74*spin+.52+35.50*flight+(.46*noise-.23);
+      float rad=(.006+.461*pow(flight,1.08))*(.85+.22*d);
+      float fall=.463-.897*flight;
+      vec3 tip=vec3(sin(orbit)*rad,fall+.042*sin(phase),cos(orbit)*rad);
+      float wake=smoothstep(-.10,.12,distanceToHead);
+      tip=mix(tip,vec3(position.x,position.y,position.z),wake*.15);
+      p=mix(gathered,mix(tip,p,settle),release);
+      approach=.36*openWing*(1.-pull);
+      float energy=mix(.33,.225,pull)*(1.-.94*lift);
+      float appear=smoothstep(.14+.064*seed,.174+.053*seed,opening);
+      energy*=mix(.20,1.,openWing);
+      // Only particles close to the spark brighten. The rest stay at the star.
+      reveal=appear*mix(energy,1.,smoothstep(-.036,.105,distanceToHead));
+      if(q<.50)reveal=mix(energy*appear,reveal,smoothstep(.464,.50,q));
+      ignition=.83*pull*(1.-settle);
+      if(kind==3.)reveal*=settle;
     }
   }
-  float k=1./(1.-p.z*.16);
+  float k=1./max(.26,1.-p.z*(.16+approach*.67));
   vec2 screen=vec2(p.x,p.y-.027*p.z)*frame.x*k;
   gl_Position=vec4(2.*(screen+vec2(0.,frame.y))/viewport,-.34*p.z,1.);
   float flash=.5+.5*sin(time*(1.3+seed*2.)+phase);
   float fade=base?1.-.92*f:1.;
   float size=position.w;
   float light=attr.y;
+  size*=mix(1.,1.7,approach);
   if(kind<1.5 || kind==4.){
     light*=.55+.7*flash+1.25*pow(flash,18.);
     size*=.85+.26*flash;
@@ -153,7 +210,8 @@ void main(){
   float a=reveal*fade*min(1.,px/1.35);
   vec3 col=palette[0];
   for(int i=1;i<6;i++){if(float(i)==attr.x)col=palette[i];}
-  col=mix(col,palette[5],ignition*.8);
+  col=mix(col,palette[5],ignition*.84);
+  if(approach>.0 && seed>.5)col=mix(col,vec3(.49,.84,1.),approach*2.6);
   shade=vec4(col*light*(1.+ignition*.52),a);
   spec=vec2(kind,seed);
 }`
@@ -219,6 +277,7 @@ export function makeTree(canvas){
     const {width:w,height:h}=canvas
     gl.viewport(0,0,w,h)
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+    if(intro<.138)return
     gl.uniform2f(vp,w,h)
     gl.uniform3f(frame,unit*dpr,h/2-center*dpr,turn)
     gl.uniform3f(motion,time,spread,angle)
@@ -247,10 +306,31 @@ function fallback(canvas,data){
     const c=Math.cos(angle),s=Math.sin(angle)
     ctx.clearRect(0,0,canvas.width,canvas.height)
     ctx.globalCompositeOperation='lighter'
+    intro=Math.max(0,(intro-.236)/.764)
+    if(intro>0 && intro<.52){
+      const blend=Math.min(1,Math.max(0,(intro-.15)/.16))
+      const lift=Math.min(1,Math.max(0,(intro-.315)/.175))
+      const scale=unit*dpr
+      for(let i=0;i<data.length;i+=66){
+        const seed=data[i+7],u=seed*7%1,w=seed*327%1
+        const side=seed>.5?1:-1
+        const a=Math.floor(10*seed)*Math.PI/5,t=10*seed%1
+        const odd=Math.floor(10*seed)%2
+        const r=(.29-.25*lift)*(.87+.17*w)
+        const ra=r*(1-t)*(odd?.44:1),rb=r*t*(odd?1:.44)
+        const x=Math.sin(a)*ra+Math.sin(a+Math.PI/5)*rb
+        const y=Math.cos(a)*ra+Math.cos(a+Math.PI/5)*rb
+        const wing=.25*u+.08*Math.sin(u*4+intro*29)+.15*w-.21
+        const dx=(1-blend)*side*u*.47+blend*x
+        const dy=(1-blend)*wing+blend*y+.5*lift
+        ctx.globalAlpha=Math.sin(Math.PI*intro/.52)*.42
+        ctx.drawImage(sprites[theme][side<0?2:5],canvas.width/2+dx*scale,dpr*center-dy*scale,3*dpr,3*dpr)
+      }
+    }
     for(let i=0;i<data.length;i+=22){
       const kind=data[i+6], t=kind>=4?0:f
       const layer=kind>=4 ? 0 : Math.max(0,Math.min(1,(data[i+1]+.45)/.92))
-      const rise=Math.max(0,Math.min(1,(intro-.65*layer-.065*data[i+7])/.27))
+      const rise=Math.max(0,Math.min(1,(intro-.446-.302*(1-layer)-.02*data[i+7])/.14))
       if(!rise)continue
       const x=(data[i]*c+data[i+2]*s)*(1-t)+data[i+8]*t+(1-rise)*.26*Math.sin(layer*28+intro*12)
       const y=data[i+1]*(1-t)+data[i+9]*t-.15*(1-rise)

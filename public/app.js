@@ -1,5 +1,5 @@
 import {makeTree,palettes} from './tree.js'
-import {paintSky,paintEffects,wish} from './sky.js'
+import {paintSky,paintEffects,wish,clearFireworks} from './sky.js'
 import {musicPlayer} from './music.js'
 import {handControl} from './hands.js'
 
@@ -118,42 +118,59 @@ addEventListener('keydown',e=>{
     dirty=true;state.angle+=dx;turn+=dx
   }
 })
+let hintTimer
+const smooth=p=>{p=Math.max(0,Math.min(1,p));return p*p*(3-2*p)}
 function finishOpening(){
   state.intro=1
-  document.body.classList.remove('unlit')
+  document.body.classList.remove('unlit','opening')
   css.removeProperty('--dawn')
-  document.body.classList.remove('opening')
+  css.removeProperty('--skyLight')
   $('crown').style.setProperty('--starSize','1')
   $('hint').classList.add('visible')
-  setTimeout(()=>$('hint').classList.remove('visible'),5000)
+  clearTimeout(hintTimer)
+  hintTimer=setTimeout(()=>$('hint').classList.remove('visible'),5000)
+  $('replay').setAttribute('aria-label','重播入场')
+}
+$('replay').onclick=()=>{
+  if(state.intro<1){clearFireworks();finishOpening();return}
+  state.intro=0;state.spread=0;target=0;velocity=0;turn=0;state.angle=0
+  clearFireworks()
+  $('hint').classList.remove('visible')
+  $('crown').style.setProperty('--starSize','0')
+  $('replay').setAttribute('aria-label','跳过入场')
+  document.body.classList.add('opening','unlit')
+  last=performance.now()
 }
 function enter(elapsed){
   if(state.intro===1)return
   if(state.reduced){finishOpening();return}
   const before=state.intro
-  state.intro=Math.min(1,before+Math.min(300,elapsed)/4600)
+  const q=state.intro=Math.min(1,before+elapsed/11667)
   document.body.classList.remove('unlit')
-  css.setProperty('--dawn',Math.min(1,.08+state.intro*1.11))
-  if(before<.83 && state.intro>=.83){
-    document.body.classList.remove('opening')
-    const {w,h,theme}=state
-    wish(w*.22,h*.31,palettes[theme][2])
-    wish(w*.78,h*.25,palettes[theme][5],.46)
+  css.setProperty('--dawn',.21+.79*smooth((q-.53)/.42))
+  css.setProperty('--skyLight',.19*smooth(q/.18)+.81*smooth((q-.68)/.25))
+  const {w,h,theme,unit,center}=state,colors=palettes[theme]
+  const crossed=t=>before<t&&q>=t
+  if(crossed(.122))wish(w*.18,h*.32,colors[2])
+  if(crossed(.203))wish(w*.79,h*.29,colors[5])
+
+
+  if(crossed(.856)){
+    wish(w*.19,h*.35,colors[2]);wish(w*.81,h*.29,colors[5],.37)
+    wish(w*.30,h*.17,'8ef8fb',.92);wish(w*.73,h*.42,colors[2],1.43)
   }
-  if(state.intro>=.83){
-    const p=(state.intro-.83)/.17
-    const scale=1-Math.pow(1-p,3)*Math.cos(p*6.4)
-    $('crown').style.setProperty('--starSize',scale)
-  }
-  if(state.intro===1)finishOpening()
+  if(crossed(.883))document.body.classList.remove('opening')
+  const p=Math.min(1,Math.max(0,(q-.571)/.07))
+  $('crown').style.setProperty('--starSize',1-Math.pow(1-p,3)*Math.cos(p*6.4))
+  if(q===1)finishOpening()
 }
 function frame(now){
   const elapsed=Math.max(0,now-last)
-  const dt=state.dt=Math.min(.125,elapsed/1000)
+  const dt=state.dt=Math.min(.07,elapsed/1000)
   last=now
   if(state.reduced!==reduced.matches)dirty=true
   state.reduced=reduced.matches
-  enter(elapsed)
+  enter(dt*1000)
   if(!state.reduced && elapsed>38 && !drag)slowFrames++
   else slowFrames=Math.max(0,slowFrames-1)
   if(slowFrames>=24 && state.dpr>.85){

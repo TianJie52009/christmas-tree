@@ -116,73 +116,142 @@ function flare(c,x,y,r,color,opacity) {
   for(const [a,b] of [[0,-1],[.74,0],[0,1],[-.74,0]])c.quadraticCurveTo(x,y,x+a*r,y+b*r)
   c.fill()
 }
-// A comet writes an ascending helix. Sample its tail in world space to keep
-// the length constant on both high-refresh displays and slower phones.
-function comet(c,w,center,unit,intro,spin,color){
-  const q=intro/.83, fade=Math.min(1,(1-intro)*8)
-  let last
-  for(let i=0;i<=94;i++){
-    const u=q-i*.00155
-    if(u<0)break
-    const t=Math.min(1,u)
-    const a=(1-t)*tau*5.65+.52+spin*.74
-    const r=(1-t)*.452
-    const z=r*Math.cos(a),k=unit/(1-z*.335)
-    const x=w*.5+Math.sin(a)*r*k
-    const y=center-(-.45+.95*t-.012*z)*k
-    const alpha=(1-i/95)**2*fade
-    if(i===0){
-      const size=unit*(.062+Math.max(q-1,0)*.74)
-      halo(c,x,y,size*2.5,size*2.5,color[4],alpha*.62)
-      flare(c,x,y,size,color[5],alpha)
-    }else{
-      c.globalAlpha=alpha;c.strokeStyle='#'+color[5];c.lineWidth=.6+1.7*alpha
-      c.beginPath();c.moveTo(last.x,last.y);c.lineTo(x,y);c.stroke()
-      if(i%3===0)halo(c,x,y,11,11,color[4],alpha*.55)
-      c.fillStyle='#fff4cd'
-      c.fillRect(x+Math.sin(i*574.1)*i*.29,y+Math.cos(i*51.1)*i*.24,2,2)
-    }
-    last={x,y}
+export function clearFireworks(){fireworks.length=0}
+const clamp=x=>Math.max(0,Math.min(1,x))
+const smooth=x=>clamp(x)**2*(3-2*clamp(x))
+
+// Three connected flights: skim the lake, trace the heart, fly through its centre.
+function trailPoint(u){
+  if(u<.28){
+    const t=smooth(u/.28)
+    return [Math.sin(t*tau)*(.34-.20*t),.25+.18*t+.17*Math.sin(t*Math.PI),.49*(1-t)]
   }
+  if(u<=.85){
+    const a=Math.PI+(u-.28)/.57*tau
+    return [.337*Math.sin(a)**3,
+      -(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))*.021+.073,
+      Math.sin(a)*.21]
+  }
+  const t=smooth((u-.85)/.15)
+  return [.09*Math.sin(t*Math.PI),.43*(1-t),t*.58]
+}
+function drawHeart(c,w,center,unit,q,color){
+  const progress=Math.min(1,q/.236)
+  const fade=1-smooth((q-.196)/.083)
+  const bright=smooth(q/.035)*fade
+  const tail=Math.max(0,Math.min(.279,progress-.26))
+  const points=Math.ceil(570*(progress-tail))
+  const ink=[color[2],'ffdf9e','9feaff']
+  let headX=w*.5,headY=center
+  for(let i=0;i<=points;i++){
+    const t=progress-i/570
+    const [a,b,z]=trailPoint(Math.max(0,t))
+    const k=unit/(1-z*.38)
+    const x=w*.5+a*k,y=center+b*k
+    const luminous=bright*(.78+.22*Math.cos(i*.06))*(t<.279?clamp(1-i/149):1)
+    if(!i){headX=x;headY=y}
+    const spread=1+Math.sin(i*.015)**2*unit*.013
+    for(let lane=0;lane<3;lane++){
+      const angle=i*.035+lane*2.094+q*32
+      const dx=lane===0?0:Math.sin(angle)*spread
+      const dy=lane===0?0:Math.cos(angle)*spread
+      c.globalAlpha=luminous*(lane===0?.85:.36)
+      c.fillStyle='#'+ink[lane]
+      c.fillRect(x+dx,y+dy,1.7,1.7)
+      const sparkle=Math.sin(i*834.32+lane*76.7+q*28)
+      c.globalAlpha=luminous*(.48+.46*sparkle)
+      c.fillRect(x+dx+Math.sin(i*541+lane)*i*.027,y+dy+sparkle*i*.019,1.48,1.48)
+    }
+    if(i%6===0)halo(c,x,y,15,15,color[2],luminous*.14)
+  }
+  const r=unit*(.07+.08*smooth((q-.208)/.035))
+  halo(c,headX,headY,r*2,r*2,color[2],bright*.57)
+  halo(c,headX,headY,r*2.8,r*.034,'fff6d7',bright)
+  flare(c,headX,headY,r,color[5],bright)
+}
+function prologue(c,w,center,unit,q,color){
+  if(q<.279)drawHeart(c,w,center,unit,q,color)
+  const flash=.65*Math.exp(-(((q-.242)/.031)**2))
+  if(flash>.003){
+    halo(c,w*.5,center,unit*1.25,unit*1.25,color[2],flash*.54)
+    halo(c,w*.5,center,unit*.66,unit*.48,'fffadf',flash)
+    for(let i=0;i<105;i++){
+      const a=i*2.39996,r=unit*(.18+.37*Math.sin(i*543.1)**2)*smooth((q-.224)/.069)
+      const x=Math.cos(a)*r,y=Math.sin(a)*r
+      c.globalAlpha=flash*.61;c.strokeStyle=i%2?'#fff9e9':'#'+color[5]
+      c.beginPath();c.moveTo(w*.5+x*.16,center+y*.16);c.lineTo(w*.5+x,center+y);c.stroke()
+    }
+  }
+  if(q>.407 && q<.64){
+    const t=smooth(((q-.236)/.764-.315)/.175)
+    const x=w*.5+Math.sin(t*tau)*unit*.051,y=center-unit*(-.028+.528*t)
+    const pulse=smooth((q-.407)/.07)*(1-smooth((q-.59)/.05))
+    const r=unit*(.34-.12*t)
+    halo(c,x,y,r,r,'ffba67',pulse*.43)
+    halo(c,x,y,r*1.55,r*.012,'ffeda7',pulse*.7)
+    flare(c,x,y,r*.32,color[5],pulse)
+  }
+  if(q>.809){
+    const f=clamp((q-.809)/.191),opacity=Math.sin(f*Math.PI)
+    const y=center+unit*.45
+    halo(c,w/2,y,unit*1.4,unit*.076,color[2],opacity*.64)
+    for(let j=0;j<3;j++){
+      const radius=unit*(.12+1.26*f-j*.10)
+      if(radius<=0)continue
+      c.strokeStyle='#'+color[j+2];c.globalAlpha=opacity*.62
+      c.lineWidth=1.6-j*.39;c.beginPath()
+      c.ellipse(w*.5,y,radius,radius*.125,0,0,tau);c.stroke()
+    }
+  }
+  c.globalAlpha=1
 }
 // Fine luminous helix. Split each turn at the silhouette so the part behind
 // the tree looks like a reflection, and send a moving highlight along it.
 function ribbon(c,unit,x,center,angle,time,spread,intro,color){
   const visibility=(1-Math.min(1,spread*1.65))**2
-  if(!visibility || intro<.03)return
-  const head=Math.max(0,1-intro/.83)
+  if(!visibility || intro<.591)return
+  const head=clamp(((intro-.236)/.764-.465)/.323)
   const turns=5.65,phase=.52+angle*.74
-  let lastX,lastY
-  for(let i=0;i<=650;i++){
-    const t=head+(1-head)*i/650
-    const a=phase+turns*tau*t
-    const r=.006+.461*t**1.08+.011*Math.sin(17*t)*t
-    const z=Math.cos(a)*r,k=unit/(1-.13*z)
-    const px=x+Math.sin(a)*r*k
-    const py=center-(.463-t*.897-.017*z)*k
-    if(i){
-      const glow=(Math.cos(a)+1)*.5
-      const shine=Math.max(0,Math.sin(t*32+time*2.35))**16
-      const lum=visibility*(.16+.72*glow+.18*shine)*Math.min(1,intro*5)
-      c.beginPath();c.moveTo(lastX,lastY);c.lineTo(px,py)
-      c.globalAlpha=lum*.28;c.strokeStyle='#'+color[1];c.lineWidth=unit*.011;c.stroke()
-      c.globalAlpha=lum;c.strokeStyle='#'+color[2];c.lineWidth=Math.max(1.25,unit*.0037);c.stroke()
-      c.globalAlpha=lum*.94;c.strokeStyle='#fff7e5';c.lineWidth=Math.max(.6,unit*.0017);c.stroke()
-      if(i%31===0 && glow>.35)flare(c,px,py,5+shine*14,color[2],lum)
+  let lastX=x,lastY=center-.463*unit
+  const count=Math.ceil(620*head)
+  const lit=visibility*smooth(head/.07)
+  // Stroke small connected sections in batches. Glints stay attached to
+  // fixed positions on the ribbon, even while its head is advancing.
+  for(let i=0;i<count;i+=12){
+    c.beginPath()
+    c.moveTo(lastX,lastY)
+    let a,t
+    for(let j=i+1;j<=Math.min(count,i+12);j++){
+      t=Math.min(head,j/620)
+      a=phase+turns*tau*t
+      const r=.006+.461*t**1.08+.011*Math.sin(17*t)*t
+      const z=Math.cos(a)*r,k=unit/(1-.13*z)
+      lastX=x+Math.sin(a)*r*k
+      lastY=center-(.463-t*.897-.017*z)*k
+      c.lineTo(lastX,lastY)
     }
-    lastX=px;lastY=py
+    const glow=(Math.cos(a)+1)*.5
+    const shine=Math.max(0,Math.sin(t*32+time*2.35))**16
+    const lum=lit*(.16+.68*glow+.15*shine)
+    c.globalAlpha=lum*.22;c.strokeStyle='#'+color[1];c.lineWidth=unit*.011;c.stroke()
+    c.globalAlpha=lum;c.strokeStyle='#'+color[2];c.lineWidth=Math.max(1.25,unit*.0037);c.stroke()
+    c.globalAlpha=lum*.94;c.strokeStyle='#fff7e5';c.lineWidth=Math.max(.6,unit*.0017);c.stroke()
+    if(i%36===0 && glow>.35)flare(c,lastX,lastY,5+shine*14,color[2],lum)
   }
+  const trail=lit*(1-smooth((intro-.817)/.068))
+  if(trail>.001)flare(c,lastX,lastY,unit*.077,color[5],trail)
   c.globalAlpha=1
 }
 export function paintEffects(c,{w,h,time,dpr,theme,dt,unit,reduced,spread,center,intro,angle}){
   c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h)
   c.globalCompositeOperation='lighter'
   const color=palettes[theme]
+  if(intro<1)prologue(c,w,center,unit,intro,color)
   ribbon(c,unit,w/2,center,angle,time,spread,intro,color)
   for(const [a,b,s,p,r] of dust){
     const x=a*w+Math.sin(time*.32+p)*17
     const y=((b*h+time*(3+s*14))%(h+50))-25
-    const alpha=(.65+.35*Math.sin(time*(.5+r)+p))*(.34+s*.66)
+    const alpha=(.10+.90*smooth((intro-.55)/.38))*(.65+.35*Math.sin(time*(.5+r)+p))*(.34+s*.66)
     const hue=s>.55?color[2]:'ffd79b'
     if(s>.958)flare(c,x,y,(4+11*r)*alpha+2,hue,alpha)
     else if(r>.86)halo(c,x,y,7+s*28,7+s*28,hue,.04+.12*alpha)
@@ -194,7 +263,7 @@ export function paintEffects(c,{w,h,time,dpr,theme,dt,unit,reduced,spread,center
   }
   if(!reduced){
     const cycle=time%8.7
-    if(cycle<1.35){
+    if(cycle<1.35 && intro>.78){
       const side=Math.floor(time/8.7)%2?1:-1
       const x=w*(.5+side*(.22+cycle*.24)),y=h*(.01+cycle*.25)
       const g=c.createLinearGradient(x,y,x-side*138,y-76)
@@ -203,10 +272,10 @@ export function paintEffects(c,{w,h,time,dpr,theme,dt,unit,reduced,spread,center
       c.beginPath();c.moveTo(x,y);c.lineTo(x-side*138,y-76);c.stroke()
       flare(c,x,y,7,color[2],c.globalAlpha)
     }
-    if(intro<1)comet(c,w,center,unit,intro,angle,color)
-    if(spread<.9 && intro>.23){
+
+    if(spread<.9 && intro>.85){
       const a=time*1.7,x=w*.5+Math.sin(a)*unit*.49,y=center+unit*(.45+Math.cos(a)*.073)
-      flare(c,x,y,17,color[2],.85*(1-spread))
+      flare(c,x,y,17,color[2],.85*(1-spread)*smooth((intro-.85)/.09))
     }
   }
   for(let i=fireworks.length-1;i>=0;i--){
@@ -217,29 +286,10 @@ export function paintEffects(c,{w,h,time,dpr,theme,dt,unit,reduced,spread,center
     const t=p.life,scale=unit/590
     const reach=(1-Math.exp(-t*2.55))*scale
     const x=p.x+p.vx*reach,y=p.y+(p.vy*reach)+36*t*t*scale
-    c.globalAlpha=(1-t/p.end)**1.35
+    c.globalAlpha=smooth(t/.094)*(1-t/p.end)**1.35
     c.strokeStyle='#'+p.color;c.lineWidth=1.6;c.beginPath();c.moveTo(x,y)
     c.lineTo(x-(scale-reach)*p.vx*.19,y-(scale-reach)*p.vy*.19-6*t*scale);c.stroke()
     halo(c,x,y,8,8,p.color,c.globalAlpha*.57)
   }
   c.globalAlpha=1
-  if(intro<1){
-    // Reveal the sky from the pool of light beneath the rising star.
-    const t=Math.min(1,intro/.87)
-    const daylight=t*t*(3-2*t)
-    const y=center+unit*(.45-.88*t)
-    const radius=unit*(.12+t*1.12)
-    const veil=c.createRadialGradient(w/2,y,0,w/2,y,radius)
-    const darkness=1-daylight
-    const light=Math.min(1,t*3.6)
-    veil.addColorStop(0,'rgba(1,1,6,'+darkness*(1-.93*light)+')')
-    veil.addColorStop(.39,'rgba(1,1,6,'+darkness*(1-.55*light)+')')
-    veil.addColorStop(1,'rgba(1,1,6,'+darkness+')')
-    c.globalCompositeOperation='source-over'
-    c.fillStyle=veil;c.fillRect(0,0,w,h)
-    c.globalCompositeOperation='lighter'
-    halo(c,w/2,y,radius*.68,radius*.48,'ff9849',.16*Math.sin(t*Math.PI))
-    const bloom=Math.sin(Math.PI*Math.max(0,(intro-.79)/.21))
-    halo(c,w/2,center-unit*.5,unit*.7,unit*.7,'ffd19a',bloom*bloom*.28)
-  }
 }

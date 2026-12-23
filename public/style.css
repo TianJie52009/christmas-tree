@@ -97,10 +97,10 @@ h1{font:normal min(13.5vw,9.6vh,110px)/1.12 Script,cursive;margin:0;text-shadow:
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
 
 
-.opening #crown{visibility:hidden}
+
 .unlit #stage,.unlit header,.unlit footer{opacity:0}
 header,footer{opacity:var(--dawn,1)}
-.opening #hint.unlock{opacity:var(--dawn,0)}
+
 .wish{transition:opacity .9s var(--ease),transform 1.1s var(--ease)}
 .opening .wish{opacity:0;transform:translate(-50%,12px)}
 #hint.unlock{opacity:1;color:#ffebcd;text-shadow:0 1px 8px #080511}
@@ -108,3 +108,20 @@ header,footer{opacity:var(--dawn,1)}
   #hint.unlock{display:block;bottom:calc(var(--bottom) + 56px)}
 }
 @media(prefers-reduced-motion:reduce){.wish{transition:none}}
+#sky{opacity:var(--skyLight,1)}
+.opening #sky{opacity:var(--skyLight,0)}
+.opening #crown{--starSize:0}
+body.opening{background:#010107}
+.opening:not(.unlit) header,.opening:not(.unlit) footer{opacity:var(--dawn,.1)}
+.opening #hint.unlock{opacity:.82}
+.opening .wish{transition:none}
+@media(max-width:380px){
+  .brand span{font-size:16px;letter-spacing:.03em}
+  .brand svg{width:21px}
+  nav{gap:3px}
+  .circle{width:36px;height:36px}
+}
+@media(max-width:335px){.brand span{display:none}}
+@media(prefers-reduced-motion:reduce){#replay{display:none}}
+@media(hover:hover){nav button:hover:after{z-index:2}}
+@media(min-width:900px){#replay{margin-right:2px}}

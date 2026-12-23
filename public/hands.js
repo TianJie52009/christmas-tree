@@ -21,26 +21,22 @@ export function handControl({toast,scatter,rotate,spin,celebrate}){
   const button=document.getElementById('gesture'),preview=document.getElementById('tracking')
   const video=preview.querySelector('video'),label=document.getElementById('pose')
   const ctx=document.getElementById('skeleton').getContext('2d')
-  let generation=0,active=false,frame=0,model=null,modelPromise=null
+  let generation=0,active=false,frame=0,worker,detector,controller,timer
   const edges=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]
   function stop(){
     spin(false)
     active=false;generation++;cancelAnimationFrame(frame)
+    clearTimeout(timer)
+    controller?.abort()
+    worker?.terminate();worker=null
+    detector?.close();detector=null
+    video.pause()
     video.srcObject?.getTracks().forEach(t=>t.stop())
     video.srcObject=null;preview.hidden=true
     ctx.clearRect(0,0,320,240)
     button.setAttribute('aria-label','开启手势控制')
     button.setAttribute('aria-pressed','false')
     button.removeAttribute('aria-busy')
-  }
-  async function load(){
-    const {FilesetResolver,HandLandmarker}=await import('./vision/vision_bundle.mjs')
-    const base=new URL('./vision',import.meta.url).href
-    const files=await FilesetResolver.forVisionTasks(base)
-    return HandLandmarker.createFromOptions(files,{
-      baseOptions:{modelAssetPath:base+'/hand_landmarker.task'},
-      runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.56,minTrackingConfidence:.55
-    })
   }
   function overlay(p){
     ctx.clearRect(0,0,320,240)
@@ -81,33 +77,106 @@ export function handControl({toast,scatter,rotate,spin,celebrate}){
       if(pose==='握拳')scatter(0)
       if(pose==='捏合' && now-lastWish>1800){celebrate();lastWish=now}
     }
-    function loop(now){
-      if(generation!==id)return
+    let busy=false,ready=false,seenFrame=false,requestedAt=0
+    const current=()=>generation===id
+    function fail(reason){
+      if(!current())return
+      stop()
+      toast(reason+'，点手掌重试')
+    }
+    function stage(message,ms=35000){
+      if(!current())return
+      clearTimeout(timer)
+      label.textContent=message
+      timer=setTimeout(()=>fail(message+'超时'),ms)
+    }
+    function loaded(){
+      if(!current())return
+      ready=true
+      stage('等待摄像头画面',12000)
+    }
+    function receive(result){
+      if(!current())return
+      busy=false
+      if(!seenFrame){
+        seenFrame=true
+        clearTimeout(timer)
+        button.removeAttribute('aria-busy')
+        label.textContent='请将手掌放进画面'
+      }
+      process(result,performance.now())
+    }
+    async function localDetector(){
+      if(!current())return
+      worker?.terminate();worker=null
+      ready=false;busy=false;seenFrame=false
+      stage('切换兼容模式')
       try{
-        if(now-lastTime>66 && video.readyState>=2 && video.currentTime!==lastVideo){
-          lastTime=now;lastVideo=video.currentTime
-          process(model.detectForVideo(video,now),now)
+        const {createDetector}=await import('./gesture-model.js')
+        if(!current())return
+        const instance=await createDetector(stage,controller.signal)
+        if(!current()){instance.close();return}
+        detector=instance
+        loaded()
+      }catch(e){fail(e.message?.startsWith('缺少')?e.message:'模型初始化失败')}
+    }
+    function prepare(){
+      if(!window.Worker||!window.OffscreenCanvas||!window.createImageBitmap)return localDetector()
+      stage('启动识别线程')
+      try{
+        const task=worker=new Worker(new URL('./gesture-worker.js',import.meta.url))
+        task.onerror=e=>{
+          e.preventDefault()
+          if(current()&&worker===task)localDetector()
         }
-        if(now-lastTime>350 && lastPose){spin(false);lastPose='';stable=0;lastX=null}
+        task.onmessage=({data})=>{
+          if(!current()||worker!==task)return
+          if(data.error){localDetector();return}
+          if(data.message){stage(data.message);return}
+          if(data.ready){loaded();return}
+          receive(data)
+        }
+        task.postMessage({})
+      }catch{localDetector()}
+    }
+    function loop(now){
+      if(!current())return
+      try{
+        if(ready && !busy && now-lastTime>75 && video.readyState>=2 && video.currentTime!==lastVideo){
+          lastTime=now;lastVideo=video.currentTime
+          if(!seenFrame)stage('识别首帧',16000)
+          if(worker){
+            busy=true;requestedAt=now
+            const task=worker
+            createImageBitmap(video).then(bitmap=>{
+              if(!current()||worker!==task){bitmap.close();return}
+              task.postMessage({bitmap,time:now},[bitmap])
+            }).catch(()=>{if(worker===task)localDetector()})
+          }else receive(detector.detectForVideo(video,now))
+        }
+        if(now-lastTime>450 && lastPose){spin(false);lastPose='';stable=0;lastX=null}
+        if(seenFrame && ((busy && now-requestedAt>7000)||now-lastTime>10000)){
+          fail('摄像头画面中断');return
+        }
         frame=requestAnimationFrame(loop)
-      }catch{stop();toast('手势识别中断，点手掌重试')}
+      }catch{fail('手势识别中断')}
     }
     try{
+      controller=new AbortController()
+      stage('等待摄像头授权',30000)
       const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:480},height:{ideal:360},facingMode:'user'},audio:false})
-      if(id!==generation){stream.getTracks().forEach(t=>t.stop());return}
-      stream.getVideoTracks()[0].onended=()=>{if(id===generation){stop();toast('摄像头已断开')}}
-      video.srcObject=stream;preview.hidden=false;label.textContent='正在载入手势…'
-      // Start model download and camera warmup together after consent.
-      modelPromise??=load().catch(err=>{modelPromise=null;throw err})
-      const [,ready]=await Promise.all([video.play(),modelPromise])
-      if(id!==generation)return
-      model=ready
-      button.removeAttribute('aria-busy')
+      if(!current()){stream.getTracks().forEach(t=>t.stop());return}
+      stream.getVideoTracks()[0].onended=()=>fail('摄像头已断开')
+      video.muted=true;video.playsInline=true;video.srcObject=stream;preview.hidden=false
+      // Some mobile browsers deliver frames before the play promise resolves.
+      // Start inference as soon as the first usable video frame arrives.
+      video.play().catch(()=>fail('摄像头预览失败'))
+      prepare()
       frame=requestAnimationFrame(loop)
     }catch(error){
-      if(id!==generation)return
+      if(!current())return
       stop()
-      toast(error.name==='NotAllowedError'?'未获摄像头权限，仍可点按和拖动':error.name==='NotFoundError'?'未找到摄像头，仍可点按和拖动':'手势加载失败，点手掌重试')
+      toast(error.name==='NotAllowedError'?'未获摄像头权限，仍可点按和拖动':error.name==='NotFoundError'?'未找到摄像头，仍可点按和拖动':'摄像头未能开启，点手掌重试')
     }
   }
   return {toggle,stop}
