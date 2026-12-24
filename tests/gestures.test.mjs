@@ -44,22 +44,22 @@ test('two consecutive poses switch the tree, isolated readings do not',()=>{
   assert.equal(pose(1,325),'hold')
   assert.equal(pose(1,390),'fist')
   assert.equal(pose(.5,450),'hold')
-  assert.equal(pose(.5,920),'hold')
+  assert.equal(pose(.5,920),'open')
   assert.equal(pose(.5,985),'open')
 })
 test('edge-on holds, a more frontal back increases speed on either hand',()=>{
   for(const left of [false,true]){
     assert.equal(measureHand(hand(.1,90,left)).mode,'hold')
     const points=[100,115,135,155,180].map(a=>measureHand(hand(.1,a,left)))
-    assert.ok(points.every((p,i)=>p.mode==='spin'&&(!i||p.value>points[i-1].value)))
-    assert.equal(points.at(-1).value,1)
+    assert.ok(points.every((p,i)=>p.mode==='hold'&&p.spin>0&&(!i||p.spin>points[i-1].spin)))
+    assert.equal(points.at(-1).spin,1)
   }
 })
 test('lateral motion leaves spread and spin unchanged',()=>{
   for(const a of [0,140]){
     const pose=measureHand(hand(.39,a)),moved=measureHand(hand(.39,a,false,.19))
     assert.equal(moved.mode,pose.mode)
-    assert.ok(Math.abs(moved.value-pose.value)<1e-6)
+    assert.ok(Math.abs(moved.spin-pose.spin)<1e-6)
   }
 })
 test('pinch fires once per hold and does not change spread',()=>{
@@ -75,13 +75,54 @@ test('pinch fires once per hold and does not change spread',()=>{
   filter(pinch,1200)
   assert.equal(filter(pinch,1350).wish,true)
 })
-test('small tremors are suppressed and a lost hand clears the filter',()=>{
+test('a back-facing fist closes the tree without interrupting rotation',()=>{
+  for(const left of [false,true]){
+    const filter=gestureFilter()
+    for(const [i,curl] of [0,0,1,1,1].entries()){
+      const signal=filter(measureHand(hand(curl,145,left)),i*65)
+      assert.equal(signal.mode,i<3?'hold':'fist')
+      assert.ok(signal.spin>.6)
+    }
+  }
+})
+test('two hands can share control, regardless of detection order',()=>{
+  for(const curl of [0,1]){
+    const pose=hand(curl),back=hand(0,165,true),filter=gestureFilter()
+    for(let i=0;i<4;i++){
+      const hands=i%2?[pose,back]:[back,pose]
+      const result=Object.fromEntries(Object.keys(pose).map(key=>[key,hands.flatMap(h=>h[key])]))
+      const signal=filter(measureHand(result),65*i)
+      assert.ok(signal.spin>.95)
+      if(i>0)assert.equal(signal.mode,curl?'fist':'open')
+    }
+  }
+})
+test('a stationary wrist rejects jitter and outliers but follows a turn',()=>{
   const filter=gestureFilter()
-  filter({mode:'spin',value:.4},50)
-  assert.equal(filter({mode:'spin',value:.406},110).value,.4)
-  const next=filter({mode:'spin',value:.7},160).value
-  assert.ok(.4<next&&next<.7)
-  assert.equal(filter(null,190),null)
-  assert.equal(filter({mode:'spin',value:1},240).value,1)
+  const wrist=(angle,i)=>filter(measureHand(hand(0,angle)),i*60).spin
+  const start=wrist(132,0)
+  for(let i=1;i<=50;i++){
+    const angle=i===21?35:i===40?180:132+3*Math.sin(i*2.35)
+    assert.equal(wrist(angle,i),start)
+  }
+  const next=[51,52,53,54,55,56,57,58].map(i=>wrist(178,i))
+  assert.ok(next.every((v,i)=>!i||v>=next[i-1]))
+  assert.ok(next[2]>.85)
+  assert.equal(next.at(-1),1)
+  for(let i=59;i<=65;i++)wrist(0,i)
+  assert.equal(wrist(0,66),0)
+})
+test('loss of tracking clears the previous speed and fist confirmation',()=>{
+  const filter=gestureFilter()
+  filter(measureHand(hand(1,180)),0)
+  assert.equal(filter(null,90),null)
+  assert.deepEqual(filter(measureHand(hand(1)),140),{mode:'hold',spin:0})
   assert.equal(measureHand({landmarks:[],handedness:[]}),null)
+})
+test('a slow inference interval is not a tracking loss',()=>{
+  const filter=gestureFilter()
+  const first=filter(measureHand(hand(1,145)),0)
+  const second=filter(measureHand(hand(1,146)),1300)
+  assert.equal(second.mode,'fist')
+  assert.equal(second.spin,first.spin)
 })

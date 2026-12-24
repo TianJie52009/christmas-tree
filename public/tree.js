@@ -116,12 +116,12 @@ void main(){
     float q=(opening-.236)/.764;
     float depth=clamp((.465-position.y)/.905,0.,1.);
     if(base){
-      float contact=smoothstep(.776,.90,q);
+      float contact=smoothstep(.674,.802,opening);
       reveal=contact;
       p.xz*=.06+.94*contact;
       ignition=sin(contact*3.14159);
-    }else{
-      // Follow one point from the comet trail all the way to its branch.
+    }else if(opening<.597){
+      // Follow the comet trail into the wings and the rising star.
       // Left and right halves of the heart fold out into the matching wing.
       float side=step(.5,seed);
       float signX=side*2.-1.;
@@ -163,28 +163,39 @@ void main(){
       star.y+=mix(-.028,.50,lift);
       star.x+=sin(lift*6.28318)*.051;
       vec3 gathered=mix(stream,star,pull);
-      // The travelling head shares the helix clock and projection with the ribbon.
-      float head=(q-.465)/.323;
-      float distanceToHead=head-depth;
-      float release=smoothstep(-.23,-.012,distanceToHead);
-      float settle=smoothstep(-.035,.225,distanceToHead-.032*noise);
-      float flight=clamp(head+(.014*d-.007),0.,1.);
-      float orbit=.74*spin+.52+35.50*flight+(.46*noise-.23);
-      float rad=(.006+.461*pow(flight,1.08))*(.85+.22*d);
-      float fall=.463-.897*flight;
-      vec3 tip=vec3(sin(orbit)*rad,fall+.042*sin(phase),cos(orbit)*rad);
-      float wake=smoothstep(-.10,.12,distanceToHead);
-      tip=mix(tip,vec3(position.x,position.y,position.z),wake*.15);
-      p=mix(gathered,mix(tip,p,settle),release);
+      // The small star hands off to the crown. Branches grow in tree space,
+      // with their own radial delay, independent of any garland or camera angle.
       approach=.36*openWing*(1.-pull);
       float energy=mix(.33,.225,pull)*(1.-.94*lift);
       float appear=smoothstep(.14+.064*seed,.174+.053*seed,opening);
-      energy*=mix(.20,1.,openWing);
-      // Only particles close to the spark brighten. The rest stay at the star.
-      reveal=appear*mix(energy,1.,smoothstep(-.036,.105,distanceToHead));
-      if(q<.50)reveal=mix(energy*appear,reveal,smoothstep(.464,.50,q));
-      ignition=.83*pull*(1.-settle);
-      if(kind==3.)reveal*=settle;
+      reveal=appear*energy*mix(.20,1.,openWing)*(1.-smoothstep(.565,.597,opening));
+      ignition=.83*pull;
+      p=gathered;
+      if(kind==3.)reveal=0.;
+    }else{
+      float radius=length(position.xz);
+      float reach=clamp(radius/(.032+.39*depth),0.,1.);
+      float delay=.597+.095*depth+.013*seed;
+      float age=opening-delay;
+      float bud=smoothstep(0.,.031,age);
+      float grow=smoothstep(0.,.081+.057*reach,age);
+      float arc=sin(3.14159*grow);
+      float free=1.-grow;
+      // Unfurl from the central column with a tangential drift and a soft
+      // upward flick at the tips. The final coordinates are the resting tree.
+      float twist=free*(.85+.52*depth)+.13*arc*sin(phase);
+      p.xz=mat2(cos(twist),-sin(twist),sin(twist),cos(twist))*p.xz;
+      p.xz*=.16+.84*grow+.095*arc;
+      p.xz+=free*vec2(cos(phase),sin(phase))*(.014+.022*depth);
+      p.y+=free*(.076+.014*sin(phase*2.))+.046*reach*arc;
+      float wave=age-.054*reach;
+      float fire=smoothstep(.002,.037,wave)*(1.-smoothstep(.04,.102,wave));
+      reveal=bud*(.09+.91*smoothstep(.07,.76,grow));
+      // Keep the boughs readable when the crown is most densely packed.
+      reveal*=.64+.36*grow;
+      ignition=fire*.68;
+      if(kind==2.)reveal*=.32+.68*grow;
+      if(kind==3.)reveal=smoothstep(.075,.15,age);
     }
   }
   float k=1./max(.26,1.-p.z*(.16+approach*.67));
@@ -306,10 +317,11 @@ function fallback(canvas,data){
     const c=Math.cos(angle),s=Math.sin(angle)
     ctx.clearRect(0,0,canvas.width,canvas.height)
     ctx.globalCompositeOperation='lighter'
+    const opening=intro
     intro=Math.max(0,(intro-.236)/.764)
-    if(intro>0 && intro<.52){
+    if(intro>0 && intro<.49){
       const blend=Math.min(1,Math.max(0,(intro-.15)/.16))
-      const lift=Math.min(1,Math.max(0,(intro-.315)/.175))
+      const v=Math.min(1,Math.max(0,(intro-.315)/.175)),lift=v*v*(3-2*v)
       const scale=unit*dpr
       for(let i=0;i<data.length;i+=66){
         const seed=data[i+7],u=seed*7%1,w=seed*327%1
@@ -321,20 +333,28 @@ function fallback(canvas,data){
         const x=Math.sin(a)*ra+Math.sin(a+Math.PI/5)*rb
         const y=Math.cos(a)*ra+Math.cos(a+Math.PI/5)*rb
         const wing=.25*u+.08*Math.sin(u*4+intro*29)+.15*w-.21
-        const dx=(1-blend)*side*u*.47+blend*x
-        const dy=(1-blend)*wing+blend*y+.5*lift
-        ctx.globalAlpha=Math.sin(Math.PI*intro/.52)*.42
+        const dx=(1-blend)*side*u*.47+blend*x+.051*Math.sin(lift*tau)
+        const dy=(1-blend)*wing+blend*y-.028*blend+.528*lift
+        ctx.globalAlpha=Math.sin(Math.PI*intro/.49)*.42
         ctx.drawImage(sprites[theme][side<0?2:5],canvas.width/2+dx*scale,dpr*center-dy*scale,3*dpr,3*dpr)
       }
     }
     for(let i=0;i<data.length;i+=22){
       const kind=data[i+6], t=kind>=4?0:f
-      const layer=kind>=4 ? 0 : Math.max(0,Math.min(1,(data[i+1]+.45)/.92))
-      const rise=Math.max(0,Math.min(1,(intro-.446-.302*(1-layer)-.02*data[i+7])/.14))
+      const depth=Math.max(0,Math.min(1,(.465-data[i+1])/.905))
+      const age=opening-.597-.095*depth-.013*data[i+7]
+      if(kind<4 && age<=0)continue
+      const reach=opening===1?0:Math.min(1,Math.hypot(data[i],data[i+2])/(.032+.39*depth))
+      const v=Math.min(1,Math.max(0,kind>=4?(opening-.674)/.128:age/(.081+.057*reach)))
+      const rise=v*v*(3-2*v)
       if(!rise)continue
-      const x=(data[i]*c+data[i+2]*s)*(1-t)+data[i+8]*t+(1-rise)*.26*Math.sin(layer*28+intro*12)
-      const y=data[i+1]*(1-t)+data[i+9]*t-.15*(1-rise)
-      const z=(data[i+2]*c-data[i]*s)*(1-t)+data[i+10]*t
+      const arc=rise===1?0:Math.sin(Math.PI*rise)
+      const size=kind>=4?.06+.94*rise:.16+.84*rise+.095*arc
+      const twist=kind>=4?0:(1-rise)*(.85+.52*depth)
+      const co=twist?Math.cos(angle+twist):c,si=twist?Math.sin(angle+twist):s
+      const x=(data[i]*co+data[i+2]*si)*size*(1-t)+data[i+8]*t
+      const y=data[i+1]*(1-t)+data[i+9]*t+(kind>=4?0:(1-rise)*.076+.046*reach*arc)
+      const z=(data[i+2]*co-data[i]*si)*size*(1-t)+data[i+10]*t
       const k=dpr*unit/(1-z*.16), a=Math.max(1.4,k*data[i+3]/440)
       ctx.globalAlpha=rise*Math.min(1,data[i+5]*(kind>=4?1-f:.78+.22*Math.sin(time*2+data[i+7]*500)))
       ctx.drawImage(sprites[theme][data[i+4]],canvas.width/2+x*k-a/2,center*dpr-y*k-a/2,a,a)

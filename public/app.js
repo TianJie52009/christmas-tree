@@ -99,7 +99,7 @@ document.addEventListener('click',e=>{
   if(!e.target.closest('#music'))unlockMusic()
 })
 function control(signal){
-  spinAmount=signal?.mode==='spin'?signal.value:0
+  spinAmount=signal?.spin??0
   if(state.intro<1 || drag)return
   if(signal?.mode==='open')scatter(1)
   if(signal?.mode==='fist')scatter(0)

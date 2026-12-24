@@ -169,6 +169,57 @@ function drawHeart(c,w,center,unit,q,color){
   halo(c,headX,headY,r*2.8,r*.034,'fff6d7',bright)
   flare(c,headX,headY,r,color[5],bright)
 }
+// A fall of sparks from the crown, then a travelling glow at the branch tips.
+// These positions are independent of the ornamental ribbon.
+const sparks=Array.from({length:178},()=>{
+  const a=rand()*tau
+  return [Math.sin(a),Math.cos(a),rand(),rand(),rand()]
+})
+function kindle(c,x,y,unit,q,color){
+  const front=clamp((q-.576)/.119)
+  const rise=smooth((q-.572)/.044)*(1-smooth((q-.694)/.11))
+  const start=y-.5*unit,end=start+unit*.944*front
+  const drop=end-start
+  if(rise>0 && drop>0){
+    halo(c,x,start,unit*.31,unit*.31,color[4],rise*.43)
+    halo(c,x,start,unit*.56,unit*.006,'ffda98',rise*.9)
+    halo(c,x,end,unit*.084,unit*.116,color[5],rise*.46)
+    halo(c,x,start+drop*.55,unit*.052,drop*.81,color[1],rise*.55)
+    for(const [dx,dz,u,t,k] of sparks){
+      const age=(q-.574-.065*u)/(.125+.044*t)
+      if(age<=0 || age>=1)continue
+      const opacity=Math.sin(Math.PI*age)
+      const r=age*(.06+.45*t)
+      const depth=1/(1-.21*dz*r)
+      const px=x+unit*r*dx*depth
+      const py=start+unit*(.56*age+.48*age*age)*depth
+      const size=unit*(.0011+.004*k*k)
+      c.globalAlpha=opacity*(.37+.55*k)
+      c.fillStyle='#'+(k>.55?color[5]:color[2])
+      c.beginPath();c.arc(px,py,size,0,tau);c.fill()
+      if(k>.8)halo(c,px,py,size*6,size*6,color[4],opacity*.37)
+    }
+  }
+  // Reflected gold under the tree and a soft colour bloom behind each tier.
+  for(let i=0;i<11;i++){
+    const depth=(i+1)/11
+    const u=(q-.611-.095*depth)/.141
+    if(u<=0 || u>=1)continue
+    const power=Math.sin(Math.PI*u)**2
+    const r=unit*(.033+.38*depth)*(.38+.62*smooth(u*1.6))
+    const cy=y+unit*(-.454+.851*depth-.088*(1-u))
+    halo(c,x,cy,1.45*r,unit*(.058+.072*depth),color[1],power*.18)
+    halo(c,x,cy,r*.82,unit*.058,color[4],power*.13)
+    for(const sign of [-1,1]){
+      const xx=x+sign*r*(.79+.08*Math.sin(i*14+sign))
+      halo(c,xx,cy,r*.38,unit*.055,color[2],power*.36)
+      if(i%3===1)flare(c,xx,cy,unit*.028,color[5],power*.88)
+    }
+  }
+  const light=smooth((q-.672)/.062)*(1-smooth((q-.746)/.127))
+  if(light>0)halo(c,x,y+unit*.447,unit*.69,unit*.073,color[4],.64*light)
+  c.globalAlpha=1
+}
 function prologue(c,w,center,unit,q,color){
   if(q<.279)drawHeart(c,w,center,unit,q,color)
   const flash=.65*Math.exp(-(((q-.242)/.031)**2))
@@ -191,6 +242,7 @@ function prologue(c,w,center,unit,q,color){
     halo(c,x,y,r*1.55,r*.012,'ffeda7',pulse*.7)
     flare(c,x,y,r*.32,color[5],pulse)
   }
+  if(q>.572 && q<.874)kindle(c,w*.5,center,unit,q,color)
   if(q>.809){
     const f=clamp((q-.809)/.191),opacity=Math.sin(f*Math.PI)
     const y=center+unit*.45
@@ -209,8 +261,8 @@ function prologue(c,w,center,unit,q,color){
 // the tree looks like a reflection, and send a moving highlight along it.
 function ribbon(c,unit,x,center,angle,time,spread,intro,color){
   const visibility=(1-Math.min(1,spread*1.65))**2
-  if(!visibility || intro<.591)return
-  const head=clamp(((intro-.236)/.764-.465)/.323)
+  if(!visibility || intro<.764)return
+  const head=clamp((intro-.764)/.177)
   const turns=5.65,phase=.52+angle*.74
   let lastX=x,lastY=center-.463*unit
   const count=Math.ceil(620*head)
@@ -238,8 +290,11 @@ function ribbon(c,unit,x,center,angle,time,spread,intro,color){
     c.globalAlpha=lum*.94;c.strokeStyle='#fff7e5';c.lineWidth=Math.max(.6,unit*.0017);c.stroke()
     if(i%36===0 && glow>.35)flare(c,lastX,lastY,5+shine*14,color[2],lum)
   }
-  const trail=lit*(1-smooth((intro-.817)/.068))
-  if(trail>.001)flare(c,lastX,lastY,unit*.077,color[5],trail)
+  const trail=lit*(1-smooth((intro-.93)/.041))
+  if(trail>.001){
+    halo(c,lastX,lastY,unit*.108,unit*.079,color[4],trail*.53)
+    flare(c,lastX,lastY,unit*.036,color[5],trail)
+  }
   c.globalAlpha=1
 }
 export function paintEffects(c,{w,h,time,dpr,theme,dt,unit,reduced,spread,center,intro,angle}){

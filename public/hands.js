@@ -6,11 +6,16 @@ const range=(value,start,end)=>clamp((value-start)/(end-start))
 
 // Local hand geometry is independent of the hand's position in the video.
 // The preview alone is mirrored. Positive facing means the back of the hand.
-export function measureHand(result,aspect=4/3){
-  const screen=result.landmarks[0],hand=result.handedness[0]?.[0]
+function measurePose(result,index,aspect){
+  const screen=result.landmarks[index],hand=result.handedness[index]?.[0]
   if(!screen || !hand || hand.score<.60)return null
-  const p=result.worldLandmarks?.[0]??screen.map(v=>({x:v.x,y:v.y/aspect,z:v.z??0}))
-  const across=sub(p[17],p[5]),up=sub(p[9],p[0])
+  const p=result.worldLandmarks?.[index]??screen.map(v=>({x:v.x,y:v.y/aspect,z:v.z??0}))
+  // Fit the knuckle line using both pairs, independent of curled fingertips.
+  const across={},up={}
+  for(const axis of ['x','y','z']){
+    across[axis]=p[17][axis]-p[5][axis]+(p[13][axis]-p[9][axis])/3
+    up[axis]=(p[5][axis]+p[9][axis]+p[13][axis]+p[17][axis])/4-p[0][axis]
+  }
   const normal={
     x:up.y*across.z-up.z*across.y,
     y:up.z*across.x-up.x*across.z,
@@ -19,12 +24,11 @@ export function measureHand(result,aspect=4/3){
   const size=length(normal),palm=length(up)
   if(size<1e-6 || palm<1e-4)return null
   const facing=normal.z/size*(hand.categoryName==='Right'?1:-1)
-  if(facing>.12){
-    const tilt=range(facing,.12,.97)
-    return {mode:'spin',value:tilt*tilt*(2-tilt)}
-  }
-  // Keep the current shape while the wrist passes through edge-on.
-  if(facing>-.22)return {mode:'hold',value:0}
+  const tilt=range(facing,.12,.97)
+  const spin=tilt*tilt*(2-tilt)
+  const palmForward=facing<=-.22
+  // A fist works from either side. Turning an open hand over only changes speed.
+  if(!palmForward && facing<.12)return {mode:'hold',spin:0}
   // Relaxed, parallel fingers should count as an open palm. The gap between
   // the two thresholds holds the last shape while the fingers move.
   const fingers=[5,9,13,17].map(i=>{
@@ -33,42 +37,68 @@ export function measureHand(result,aspect=4/3){
     return range(reach/Math.max(bones,1e-6),-.045,.92)
   })
   const extension=fingers.reduce((a,b)=>a+b,0)/4
-  const mode=extension>=.42?'open':extension<=.20?'fist':'hold'
+  const mode=extension<=.20?'fist':palmForward && extension>=.42?'open':'hold'
   const pinch=distance(p[4],p[8])/palm
-  return {mode,value:0,pinch,canWish:fingers[1]+fingers[2]+fingers[3]>1.68}
+  return {mode,spin,pinch,canWish:palmForward && fingers[1]+fingers[2]+fingers[3]>1.68}
 }
 
-// Pinching takes priority. Confirm open and closed poses for two samples,
-// but keep the speed control continuous when the back of the hand is visible.
+export function measureHand(result,aspect=4/3){
+  let pose=null,spin=0,priority=-1
+  // A detector may reorder hands between frames. Combine the two controls
+  // independently so swapping the hands never swaps their roles.
+  for(let i=0;i<result.landmarks.length;i++){
+    const hand=measurePose(result,i,aspect)
+    if(!hand)continue
+    spin=Math.max(spin,hand.spin)
+    const rank=hand.mode==='fist'?3:hand.canWish && hand.pinch<.43?2:hand.mode==='open'?1:0
+    if(rank>priority){pose=hand;priority=rank}
+  }
+  return pose && {...pose,spin}
+}
+
 export function gestureFilter(){
-  let mode='',value=0,last=0,pinchAt=null,pinched=false
+  let mode='',last=-Infinity,pinchAt=null,pinched=false
+  let older=0,previous=0,estimate=0,spin=0,moving=false
+  function speed(raw,dt){
+    if(!Number.isFinite(dt)){
+      older=previous=estimate=spin=raw
+      moving=false
+      return
+    }
+    // Median of three rejects a single bad wrist normal. Follow deliberate
+    // turns quickly and lock the actual speed once the wrist settles.
+    const median=Math.max(Math.min(older,previous),Math.min(raw,Math.max(older,previous)))
+    older=previous;previous=raw
+    const error=median-estimate
+    const rate=5+16*range(Math.abs(error),.045,.23)
+    estimate+=error*(1-Math.exp(-rate*Math.min(dt,125)/1000))
+    if((median===0 && estimate<.036)||(median===1 && estimate>.964)){
+      spin=estimate=median
+      moving=false
+    }else if(moving || Math.abs(estimate-spin)>.042){
+      spin=estimate
+      moving=Math.abs(median-estimate)>.016
+    }
+  }
   return (sample,now)=>{
     if(!sample){
-      mode='';pinchAt=null;pinched=false
+      last=-Infinity;mode='';pinchAt=null;pinched=false
       return null
     }
+    const dt=now-last
+    last=now
+    speed(sample.spin,dt)
     if(sample.canWish && sample.pinch<(pinchAt===null ? .29 : .43)){
       mode='pinch'
       pinchAt??=now
       const wish=!pinched && now-pinchAt>=120
       if(wish)pinched=true
-      return {mode:'pinch',value:0,wish}
+      return {mode,spin,wish}
     }
     pinchAt=null;pinched=false
-    if(sample.mode!=='spin'){
-      const confirmed=mode===sample.mode && now-last<=280
-      mode=sample.mode;last=now
-      return confirmed?sample:{mode:'hold',value:0}
-    }
-    const diff=Math.abs(sample.value-value)
-    if(sample.mode!==mode || now-last>280)value=sample.value
-    else if(diff>.014 || sample.value===0 || sample.value===1){
-      const response=11+24*clamp(diff*3)
-      value+=(sample.value-value)*(1-Math.exp(-response*(now-last)/1000))
-      if(Math.abs(sample.value-value)<.009)value=sample.value
-    }
-    last=now;mode=sample.mode
-    return {mode,value}
+    const confirmed=mode===sample.mode
+    mode=sample.mode
+    return {mode:confirmed?mode:'hold',spin}
   }
 }
 export function handControl({toast,control,celebrate}){
@@ -93,16 +123,18 @@ export function handControl({toast,control,celebrate}){
     button.setAttribute('aria-pressed','false')
     button.removeAttribute('aria-busy')
   }
-  function overlay(p){
+  function overlay(hands){
     ctx.clearRect(0,0,320,240)
-    if(!p)return
+    if(!hands)return
     ctx.strokeStyle='#ffdfad';ctx.lineWidth=3;ctx.fillStyle='white'
-    for(const path of edges){
-      ctx.beginPath()
-      for(const i of path)ctx.lineTo(p[i].x*320,p[i].y*240)
-      ctx.stroke()
+    for(const p of hands){
+      for(const path of edges){
+        ctx.beginPath()
+        for(const i of path)ctx.lineTo(p[i].x*320,p[i].y*240)
+        ctx.stroke()
+      }
+      for(const q of p){ctx.beginPath();ctx.arc(q.x*320,q.y*240,4,0,2*Math.PI);ctx.fill()}
     }
-    for(const q of p){ctx.beginPath();ctx.arc(q.x*320,q.y*240,4,0,2*Math.PI);ctx.fill()}
   }
   async function toggle(){
     if(active){stop();toast('手势已关闭');return}
@@ -114,7 +146,7 @@ export function handControl({toast,control,celebrate}){
     button.setAttribute('aria-label','关闭手势控制')
     toast('正在开启手势，仅在本机识别')
     const filter=gestureFilter()
-    let lastTime=0,lastVideo=-1,lastWish=-Infinity,tracking=false
+    let lastTime=0,missingSince=null,lastVideo=-1,lastWish=-Infinity,tracking=false
     function release(){
       if(!tracking)return
       tracking=false
@@ -125,16 +157,22 @@ export function handControl({toast,control,celebrate}){
       label.textContent='请将手掌放进画面'
     }
     function process(result,now){
-      const signal=filter(measureHand(result,video.videoWidth/video.videoHeight||4/3),now)
-      if(!signal){release();return}
+      const pose=measureHand(result,video.videoWidth/video.videoHeight||4/3)
+      if(!pose){
+        missingSince??=now
+        return
+      }
+      missingSince=null
+      const signal=filter(pose,now)
       tracking=true
-      overlay(result.landmarks[0])
-      const {mode,value}=signal
+      overlay(result.landmarks)
+      const {mode,spin}=signal
       control(signal)
-      const percent=Math.round(value*100)
-      const text=mode==='open'?'张掌散开':mode==='fist'?'握拳聚合':mode==='spin'?'转速 '+percent+'%':mode==='pinch'?'捏合许愿':'保持姿态'
+      const action=mode==='open'?'散开':mode==='fist'?'聚合':mode==='pinch'?'许愿':''
+      const speed=spin>0?'转速 '+Math.round(spin*100)+'%':''
+      const text=[action,speed].filter(Boolean).join(' · ')||'保持姿态'
       if(label.textContent!==text)label.textContent=text
-      label.style.setProperty('--level',value)
+      label.style.setProperty('--level',spin)
       if(signal.wish && now-lastWish>1800){celebrate();lastWish=now}
     }
     let busy=false,ready=false,seenFrame=false,requestedAt=0
@@ -214,7 +252,9 @@ export function handControl({toast,control,celebrate}){
             }).catch(()=>{if(worker===task)localDetector()})
           }else receive(detector.detectForVideo(video,now))
         }
-        if(now-lastTime>450)release()
+        // A slow inference is still a frame in flight. Only release on a
+        // missing hand or a camera that has stopped delivering frames.
+        if((missingSince!==null && now-missingSince>170)||(!busy && now-lastTime>450))release()
         if(seenFrame && ((busy && now-requestedAt>7000)||now-lastTime>10000)){
           fail('摄像头画面中断');return
         }

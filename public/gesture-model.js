@@ -40,7 +40,7 @@ export async function createDetector(report,signal){
   try{
     return await HandLandmarker.createFromOptions({...files,wasmBinaryPath:wasmUrl},{
       baseOptions:{modelAssetBuffer,delegate:'CPU'},runningMode:'VIDEO',
-      numHands:1,minHandDetectionConfidence:.56,minTrackingConfidence:.55
+      numHands:2,minHandDetectionConfidence:.56,minTrackingConfidence:.55
     })
   }finally{URL.revokeObjectURL(wasmUrl)}
 }
