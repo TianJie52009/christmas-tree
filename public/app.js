@@ -12,7 +12,7 @@ const state={intro:0,time:2.8,theme:0,angle:0,turn:0,spread:0,dt:0,reduced:reduc
 await Promise.race([window.firstPlayback,new Promise(resolve=>setTimeout(resolve,450))])
 const draw=makeTree($('particles')), fx=$('effects').getContext('2d')
 let target=0,last=performance.now(),velocity=0,turn=0,drag=null,toastTimer,frameId
-let handSpread=false,spinAmount=0,spinSpeed=0,spinPhase=0
+let spinAmount=0,spinSpeed=0,spinPhase=0
 let dirty=true, resolutionLimit=2, slowFrames=0
 function resize(){
   dirty=true
@@ -50,7 +50,6 @@ colors.forEach((button,i)=>{
   button.onclick=()=>choose(i)
 })
 function scatter(value){
-  handSpread=false
   if(value===target)return
   if(state.intro<1)finishOpening()
   target=value
@@ -88,23 +87,22 @@ stage.onpointerup=e=>{
   if(!drag || !e.isPrimary)return
   const unlocked=unlockMusic()
   if(!drag.moved && !drag.unlock && !unlocked && state.intro===1){
-    if(target<.05 && Math.hypot(e.clientX-state.w/2,e.clientY-state.center+state.unit*.5)<Math.max(28,state.unit*.085))celebrate()
-    else scatter(target<.5?1:0)
+    if(!target && Math.hypot(e.clientX-state.w/2,e.clientY-state.center+state.unit*.5)<Math.max(28,state.unit*.085))celebrate()
+    else scatter(1-target)
   }
   if(e.timeStamp-drag.t>88)velocity=0
   drag=null
 }
 stage.onlostpointercapture=stage.onpointercancel=()=>{drag=null}
-stage.onclick=e=>{if(e.detail===0 && !unlockMusic() && state.intro===1)scatter(target<.5?1:0)}
+stage.onclick=e=>{if(e.detail===0 && !unlockMusic() && state.intro===1)scatter(1-target)}
 document.addEventListener('click',e=>{
   if(!e.target.closest('#music'))unlockMusic()
 })
 function control(signal){
   spinAmount=signal?.mode==='spin'?signal.value:0
-  if(state.intro<1 || drag || signal?.mode!=='spread')return
-  handSpread=true
-  target=signal.value
-  $('hint').classList.remove('visible')
+  if(state.intro<1 || drag)return
+  if(signal?.mode==='open')scatter(1)
+  if(signal?.mode==='fist')scatter(0)
 }
 const hands=handControl({toast,control,celebrate})
 $('gesture').onclick=hands.toggle
@@ -142,7 +140,7 @@ function finishOpening(){
 $('replay').onclick=()=>{
   if(state.intro<1){clearFireworks();finishOpening();return}
   state.intro=0;state.spread=0;target=0;velocity=0;turn=0;state.angle=0
-  handSpread=false;spinPhase=0;spinSpeed=0
+  spinPhase=0;spinSpeed=0
   clearFireworks()
   $('hint').classList.remove('visible')
   $('crown').style.setProperty('--starSize','0')
@@ -220,7 +218,6 @@ function frame(now){
   const before=state.spread
   const gap=target-before
   if(state.reduced || Math.abs(gap)<.001)state.spread=target
-  else if(handSpread)state.spread+=gap*(1-Math.exp(-dt*15))
   else state.spread+=Math.max(-dt*.77,Math.min(dt*.77,gap))
   if(before!==state.spread)$('crown').style.setProperty('--starSize',Math.max(0,1-state.spread*1.72))
   draw(state);paintEffects(fx,state)

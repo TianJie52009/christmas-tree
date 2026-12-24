@@ -21,14 +21,31 @@ function hand(curl,angle=0,left=false,dx=0){
   }))
   return {worldLandmarks:[world],landmarks:[coords],handedness:[[{categoryName:left?'Left':'Right',score:.97}]]}
 }
-test('both palms spread continuously and hold a partial pose',()=>{
+test('relaxed and parallel fingers trigger a full open pose on either hand',()=>{
   for(const left of [false,true]){
-    const poses=Array.from({length:41},(_,i)=>measureHand(hand(i/40,0,left)))
-    assert.equal(poses[0].value,1)
-    assert.equal(poses.at(-1).value,0)
-    assert.ok(poses.every((p,i)=>p.mode==='spread'&&(!i||p.value<=poses[i-1].value)))
-    assert.ok(poses.filter(p=>p.value>.1&&p.value<.9).length>=10)
+    const parallel=hand(0,0,left),p=parallel.worldLandmarks[0]
+    for(const base of [5,9,13,17]){
+      for(let j=1;j<=3;j++)p[base+j].x=p[base].x
+    }
+    assert.equal(measureHand(parallel).mode,'open')
+    assert.equal(measureHand(hand(.5,0,left)).mode,'open')
+    assert.equal(measureHand(hand(.68,0,left)).mode,'hold')
+    assert.equal(measureHand(hand(1,0,left)).mode,'fist')
   }
+})
+test('two consecutive poses switch the tree, isolated readings do not',()=>{
+  const filter=gestureFilter()
+  const pose=(curl,now)=>filter(measureHand(hand(curl)),now).mode
+  assert.equal(pose(.5,0),'hold')
+  assert.equal(pose(.5,65),'open')
+  assert.equal(pose(.68,130),'hold')
+  assert.equal(pose(1,195),'hold')
+  assert.equal(pose(.68,260),'hold')
+  assert.equal(pose(1,325),'hold')
+  assert.equal(pose(1,390),'fist')
+  assert.equal(pose(.5,450),'hold')
+  assert.equal(pose(.5,920),'hold')
+  assert.equal(pose(.5,985),'open')
 })
 test('edge-on holds, a more frontal back increases speed on either hand',()=>{
   for(const left of [false,true]){
@@ -40,8 +57,9 @@ test('edge-on holds, a more frontal back increases speed on either hand',()=>{
 })
 test('lateral motion leaves spread and spin unchanged',()=>{
   for(const a of [0,140]){
-    const value=measureHand(hand(.39,a)).value
-    assert.ok(Math.abs(measureHand(hand(.39,a,false,.19)).value-value)<1e-6)
+    const pose=measureHand(hand(.39,a)),moved=measureHand(hand(.39,a,false,.19))
+    assert.equal(moved.mode,pose.mode)
+    assert.ok(Math.abs(moved.value-pose.value)<1e-6)
   }
 })
 test('pinch fires once per hold and does not change spread',()=>{
@@ -52,15 +70,16 @@ test('pinch fires once per hold and does not change spread',()=>{
   assert.equal(filter(pinch,0).mode,'pinch')
   assert.equal(filter(pinch,150).wish,true)
   assert.equal(filter(pinch,880).wish,false)
-  assert.equal(filter(measureHand(hand(0)),900).mode,'spread')
+  assert.equal(filter(measureHand(hand(0)),900).mode,'hold')
+  assert.equal(filter(measureHand(hand(0)),970).mode,'open')
   filter(pinch,1200)
   assert.equal(filter(pinch,1350).wish,true)
 })
 test('small tremors are suppressed and a lost hand clears the filter',()=>{
   const filter=gestureFilter()
-  filter({mode:'spread',value:.4},50)
-  assert.equal(filter({mode:'spread',value:.406},110).value,.4)
-  const next=filter({mode:'spread',value:.7},160).value
+  filter({mode:'spin',value:.4},50)
+  assert.equal(filter({mode:'spin',value:.406},110).value,.4)
+  const next=filter({mode:'spin',value:.7},160).value
   assert.ok(.4<next&&next<.7)
   assert.equal(filter(null,190),null)
   assert.equal(filter({mode:'spin',value:1},240).value,1)

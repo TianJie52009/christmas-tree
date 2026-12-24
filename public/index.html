@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="opening unlit">
-<audio id="track" preload="auto" autoplay loop playsinline src="assets/good-things.mp3"></audio>
+<audio id="track" preload="auto" autoplay loop playsinline src="assets/duo-xing-yun.mp3"></audio>
 <script>
 const trackElement=document.getElementById("track")
 trackElement.volume=.42
@@ -36,7 +36,7 @@ window.firstPlayback=trackElement.play().catch(()=>{})
   <div class="brand"><svg><use href="#snow"/></svg><span>Starlit Noël</span></div>
   <nav aria-label="播放与控制">
     <button id="replay" class="circle" aria-label="跳过入场"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7.2M3 4v7h7"/></svg></button>
-    <button id="music" class="circle" aria-label="播放 Good Things" aria-pressed="false"><svg><use href="#note"/></svg><span class="bars"><i></i><i></i><i></i><i></i></span></button>
+    <button id="music" class="circle" aria-label="播放《多幸运（伴奏）》" aria-pressed="false"><svg><use href="#note"/></svg><span class="bars"><i></i><i></i><i></i><i></i></span></button>
     <button id="gesture" class="circle" aria-label="开启手势控制" aria-pressed="false"><svg><use href="#hand"/></svg></button>
     <button id="fullscreen" class="circle" aria-label="全屏"><svg><use href="#full"/></svg></button>
   </nav>
@@ -59,7 +59,7 @@ window.firstPlayback=trackElement.play().catch(()=>{})
 <aside id="tracking" hidden>
   <video muted playsinline autoplay></video><canvas width="320" height="240" id="skeleton"></canvas>
   <div id="pose">寻找手掌</div>
-  <div>掌心越张开，星光越散<br>手背越正，旋转越快<br>捏合许愿 · 拖动旋转</div>
+  <div>张掌散开 · 握拳聚合<br>手背越正，旋转越快<br>捏合许愿 · 拖动旋转</div>
 </aside>
 <script type="module" src="app.js"></script>
 </body></html>

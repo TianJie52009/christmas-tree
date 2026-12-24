@@ -25,22 +25,21 @@ export function measureHand(result,aspect=4/3){
   }
   // Keep the current shape while the wrist passes through edge-on.
   if(facing>-.22)return {mode:'hold',value:0}
-  // The fraction of each finger's bone length that extends past its knuckle
-  // changes smoothly as the joints curl. Fan distance adds fine control.
+  // Relaxed, parallel fingers should count as an open palm. The gap between
+  // the two thresholds holds the last shape while the fingers move.
   const fingers=[5,9,13,17].map(i=>{
     const bones=distance(p[i],p[i+1])+distance(p[i+1],p[i+2])+distance(p[i+2],p[i+3])
     const reach=distance(p[0],p[i+3])-distance(p[0],p[i])
     return range(reach/Math.max(bones,1e-6),-.045,.92)
   })
   const extension=fingers.reduce((a,b)=>a+b,0)/4
-  const fan=range(distance(p[8],p[20])/length(across),.98,1.85)
-  const spread=range(extension*(.83+.17*fan),.035,.956)
+  const mode=extension>=.42?'open':extension<=.20?'fist':'hold'
   const pinch=distance(p[4],p[8])/palm
-  return {mode:'spread',value:spread,pinch,canWish:fingers[1]+fingers[2]+fingers[3]>1.68}
+  return {mode,value:0,pinch,canWish:fingers[1]+fingers[2]+fingers[3]>1.68}
 }
 
-// Filter measurement noise without imposing the old three-frame delay on
-// every change. Only pinching is an event, with separate enter/exit distances.
+// Pinching takes priority. Confirm open and closed poses for two samples,
+// but keep the speed control continuous when the back of the hand is visible.
 export function gestureFilter(){
   let mode='',value=0,last=0,pinchAt=null,pinched=false
   return (sample,now)=>{
@@ -49,12 +48,18 @@ export function gestureFilter(){
       return null
     }
     if(sample.canWish && sample.pinch<(pinchAt===null ? .29 : .43)){
+      mode='pinch'
       pinchAt??=now
       const wish=!pinched && now-pinchAt>=120
       if(wish)pinched=true
       return {mode:'pinch',value:0,wish}
     }
     pinchAt=null;pinched=false
+    if(sample.mode!=='spin'){
+      const confirmed=mode===sample.mode && now-last<=280
+      mode=sample.mode;last=now
+      return confirmed?sample:{mode:'hold',value:0}
+    }
     const diff=Math.abs(sample.value-value)
     if(sample.mode!==mode || now-last>280)value=sample.value
     else if(diff>.014 || sample.value===0 || sample.value===1){
@@ -127,7 +132,7 @@ export function handControl({toast,control,celebrate}){
       const {mode,value}=signal
       control(signal)
       const percent=Math.round(value*100)
-      const text=mode==='spread'?'散开 '+percent+'%':mode==='spin'?'转速 '+percent+'%':mode==='pinch'?'捏合许愿':'保持姿态'
+      const text=mode==='open'?'张掌散开':mode==='fist'?'握拳聚合':mode==='spin'?'转速 '+percent+'%':mode==='pinch'?'捏合许愿':'保持姿态'
       if(label.textContent!==text)label.textContent=text
       label.style.setProperty('--level',value)
       if(signal.wish && now-lastWish>1800){celebrate();lastWish=now}

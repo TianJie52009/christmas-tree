@@ -1,5 +1,4 @@
-// The 76-bar loop has its crossfade baked in. Native playback can start
-// from the first audio packets while the rest of the file streams.
+// The tail is blended into the opening so the loop can stream immediately.
 export function musicPlayer(button,toast){
   const audio=document.getElementById('track'),hint=document.getElementById('hint')
   let blocked=false,paused=false,attempt=0
@@ -7,7 +6,7 @@ export function musicPlayer(button,toast){
     const playing=!audio.paused && audio.readyState>=2
     button.setAttribute('aria-pressed',String(playing))
     button.setAttribute('aria-busy',String(!audio.paused&&!playing))
-    button.setAttribute('aria-label',playing?'暂停音乐':'播放 Good Things')
+    button.setAttribute('aria-label',playing?'暂停音乐':'播放《多幸运（伴奏）》')
     hint.classList.toggle('unlock',blocked)
     hint.textContent=blocked?'轻触任意处，聆听音乐':'轻点散开 · 拖动旋转'
   }
