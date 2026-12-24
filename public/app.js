@@ -100,6 +100,7 @@ document.addEventListener('click',e=>{
 })
 function control(signal){
   spinAmount=signal?.spin??0
+  if(signal?.replay && !drag){replayOpening();return}
   if(state.intro<1 || drag)return
   if(signal?.mode==='open')scatter(1)
   if(signal?.mode==='fist')scatter(0)
@@ -139,6 +140,11 @@ function finishOpening(){
 }
 $('replay').onclick=()=>{
   if(state.intro<1){clearFireworks();finishOpening();return}
+  replayOpening()
+}
+function replayOpening(){
+  dirty=true
+  clearTimeout(hintTimer)
   state.intro=0;state.spread=0;target=0;velocity=0;turn=0;state.angle=0
   spinPhase=0;spinSpeed=0
   clearFireworks()
@@ -228,8 +234,11 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden)hands.stop()
   else {last=performance.now();frameId=requestAnimationFrame(frame)}
 })
-addEventListener('pagehide',hands.stop)
+addEventListener('pagehide',hands.dispose)
+addEventListener('pageshow',e=>{if(e.persisted)hands.preload()})
 addEventListener('resize',resize)
 $('particles').addEventListener('webglcontextrestored',()=>location.reload())
 resize()
 frameId=requestAnimationFrame(frame)
+// Start model loading after the first paint, without opening the camera.
+requestAnimationFrame(()=>setTimeout(hands.preload,0))

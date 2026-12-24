@@ -51,7 +51,7 @@ test('edge-on holds, a more frontal back increases speed on either hand',()=>{
   for(const left of [false,true]){
     assert.equal(measureHand(hand(.1,90,left)).mode,'hold')
     const points=[100,115,135,155,180].map(a=>measureHand(hand(.1,a,left)))
-    assert.ok(points.every((p,i)=>p.mode==='hold'&&p.spin>0&&(!i||p.spin>points[i-1].spin)))
+    assert.ok(points.every((p,i)=>p.mode==='open'&&p.spin>0&&(!i||p.spin>points[i-1].spin)))
     assert.equal(points.at(-1).spin,1)
   }
 })
@@ -80,7 +80,7 @@ test('a back-facing fist closes the tree without interrupting rotation',()=>{
     const filter=gestureFilter()
     for(const [i,curl] of [0,0,1,1,1].entries()){
       const signal=filter(measureHand(hand(curl,145,left)),i*65)
-      assert.equal(signal.mode,i<3?'hold':'fist')
+      assert.equal(signal.mode,i===1?'open':i<3?'hold':'fist')
       assert.ok(signal.spin>.6)
     }
   }
@@ -125,4 +125,51 @@ test('a slow inference interval is not a tracking loss',()=>{
   const second=filter(measureHand(hand(1,146)),1300)
   assert.equal(second.mode,'fist')
   assert.equal(second.spin,first.spin)
+})
+
+function twoFingers(pair,angle=0,left=false){
+  const pose=hand(1,angle,left),open=hand(0,angle,left)
+  for(const i of pair){
+    for(let j=1;j<=3;j++)pose.worldLandmarks[0][i+j]=open.worldLandmarks[0][i+j]
+  }
+  return pose
+}
+test('neither face of either hand mistakes any two fingers for an open palm',()=>{
+  for(const left of [true,false])for(const angle of [0,165]){
+    assert.equal(measureHand(hand(.5,angle,left)).mode,'open')
+    for(const pair of [[5,9],[5,13],[5,17],[9,13],[9,17],[13,17]]){
+      const pose=measureHand(twoFingers(pair,angle,left))
+      assert.equal(pose.mode,pair[0]===5&&pair[1]===9?'victory':'hold')
+    }
+  }
+})
+test('parallel index and middle fingers are not a V',()=>{
+  const pose=twoFingers([5,9]),p=pose.worldLandmarks[0]
+  for(const i of [5,9])for(let j=1;j<=3;j++)p[i+j].x=p[i].x
+  assert.equal(measureHand(pose).mode,'hold')
+})
+test('a sustained V replays once, even with a brief misread or a second open hand',()=>{
+  const v=twoFingers([5,9]),open=hand(0,160,true)
+  const pair=Object.fromEntries(Object.keys(v).map(k=>[k,[...open[k],...v[k]]]))
+  const pose=measureHand(pair),filter=gestureFilter()
+  assert.equal(pose.mode,'victory')
+  assert.ok(pose.spin>.8)
+  assert.equal(filter(pose,0).replay,false)
+  assert.equal(filter(pose,300).replay,false)
+  assert.equal(filter(pose,365).replay,true)
+  assert.equal(filter(pose,800).replay,false)
+  assert.equal(filter(measureHand(open),850).mode,'hold')
+  assert.equal(filter(pose,930).replay,false)
+  assert.equal(filter(pose,1600).replay,false)
+  filter(measureHand(open),1700)
+  filter(measureHand(open),2000)
+  assert.equal(filter(pose,2090).replay,false)
+  assert.equal(filter(pose,2450).replay,true)
+})
+test('a passing V during opening does not replay or trigger spread',()=>{
+  const filter=gestureFilter(),v=measureHand(twoFingers([5,9])),open=measureHand(hand(0))
+  assert.equal(filter(v,0).replay,false)
+  assert.equal(filter(v,100).mode,'victory')
+  assert.equal(filter(open,150).mode,'hold')
+  assert.equal(filter(open,220).mode,'open')
 })

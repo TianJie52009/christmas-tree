@@ -27,7 +27,7 @@ function measurePose(result,index,aspect){
   const tilt=range(facing,.12,.97)
   const spin=tilt*tilt*(2-tilt)
   const palmForward=facing<=-.22
-  // A fist works from either side. Turning an open hand over only changes speed.
+  // Edge-on poses keep the current shape. Both faces accept the same finger poses.
   if(!palmForward && facing<.12)return {mode:'hold',spin:0}
   // Relaxed, parallel fingers should count as an open palm. The gap between
   // the two thresholds holds the last shape while the fingers move.
@@ -37,7 +37,13 @@ function measurePose(result,index,aspect){
     return range(reach/Math.max(bones,1e-6),-.045,.92)
   })
   const extension=fingers.reduce((a,b)=>a+b,0)/4
-  const mode=extension<=.20?'fist':palmForward && extension>=.42?'open':'hold'
+  // Two straight fingers alone can exceed the mean extension threshold.
+  // Require a third finger for spread, and a widening gap for the V sign.
+  const extended=fingers.filter(v=>v>=.42).length
+  const [indexFinger,middle,ring,little]=fingers
+  const victory=indexFinger>.60 && middle>.60 && ring<.34 && little<.34 &&
+    distance(p[8],p[12])-distance(p[5],p[9])>.12*palm
+  const mode=victory?'victory':extension<=.20?'fist':extended>=3 && extension>=.42?'open':'hold'
   const pinch=distance(p[4],p[8])/palm
   return {mode,spin,pinch,canWish:palmForward && fingers[1]+fingers[2]+fingers[3]>1.68}
 }
@@ -50,7 +56,7 @@ export function measureHand(result,aspect=4/3){
     const hand=measurePose(result,i,aspect)
     if(!hand)continue
     spin=Math.max(spin,hand.spin)
-    const rank=hand.mode==='fist'?3:hand.canWish && hand.pinch<.43?2:hand.mode==='open'?1:0
+    const rank=hand.mode==='victory'?4:hand.mode==='fist'?3:hand.canWish && hand.pinch<.43?2:hand.mode==='open'?1:0
     if(rank>priority){pose=hand;priority=rank}
   }
   return pose && {...pose,spin}
@@ -58,6 +64,7 @@ export function measureHand(result,aspect=4/3){
 
 export function gestureFilter(){
   let mode='',last=-Infinity,pinchAt=null,pinched=false
+  let victoryAt=null,replayed=false,releasedAt=null
   let older=0,previous=0,estimate=0,spin=0,moving=false
   function speed(raw,dt){
     if(!Number.isFinite(dt)){
@@ -83,11 +90,26 @@ export function gestureFilter(){
   return (sample,now)=>{
     if(!sample){
       last=-Infinity;mode='';pinchAt=null;pinched=false
+      victoryAt=null;replayed=false;releasedAt=null
       return null
     }
     const dt=now-last
     last=now
     speed(sample.spin,dt)
+    if(sample.mode==='victory'){
+      mode='victory'
+      pinchAt=null;pinched=false;releasedAt=null
+      victoryAt??=now
+      const replay=!replayed && now-victoryAt>=350
+      if(replay)replayed=true
+      return {mode,spin,replay}
+    }
+    victoryAt=null
+    if(replayed){
+      releasedAt??=now
+      if(now-releasedAt<220)return {mode:'hold',spin}
+      replayed=false
+    }
     if(sample.canWish && sample.pinch<(pinchAt===null ? .29 : .43)){
       mode='pinch'
       pinchAt??=now
@@ -105,16 +127,80 @@ export function handControl({toast,control,celebrate}){
   const button=document.getElementById('gesture'),preview=document.getElementById('tracking')
   const video=preview.querySelector('video'),label=document.getElementById('pose')
   const ctx=document.getElementById('skeleton').getContext('2d')
-  let generation=0,active=false,frame=0,worker,detector,controller,timer
+  let generation=0,active=false,frame=0,session,timer
+  // The page owns the detector. Each camera session only owns its stream,
+  // gesture filter and callbacks. A late frame must stay with its old session.
+  let worker,detector,controller,modelTimer,pending,ready=false,status=''
+  function unload(){
+    clearTimeout(modelTimer)
+    controller?.abort();controller=null
+    worker?.terminate();worker=null
+    detector?.close();detector=null
+    pending=null;ready=false
+  }
+  function modelError(message){
+    unload()
+    session?.fail(message)
+  }
+  function progress(message){
+    status=message
+    if(session){
+      clearTimeout(timer)
+      label.textContent=message
+    }
+    clearTimeout(modelTimer)
+    modelTimer=setTimeout(()=>modelError('手势载入超时'),35000)
+  }
+  function modelReady(){
+    clearTimeout(modelTimer)
+    ready=true
+    session?.loaded()
+  }
+  async function localDetector(){
+    unload()
+    controller=new AbortController()
+    const {signal}=controller
+    progress('准备兼容模式')
+    try{
+      const {createDetector}=await import('./gesture-model.js')
+      if(signal.aborted)return
+      const instance=await createDetector(message=>{if(!signal.aborted)progress(message)},signal)
+      if(signal.aborted){instance.close();return}
+      detector=instance
+      modelReady()
+    }catch(e){
+      if(!signal.aborted)modelError(e.message?.startsWith('缺少')?e.message:'模型初始化失败')
+    }
+  }
+  function preload(){
+    if(ready || worker || controller || !navigator.mediaDevices?.getUserMedia)return
+    if(!window.Worker||!window.OffscreenCanvas||!window.createImageBitmap)return localDetector()
+    progress('启动识别线程')
+    try{
+      const task=worker=new Worker(new URL('./gesture-worker.js',import.meta.url))
+      task.onerror=e=>{
+        e.preventDefault()
+        if(worker===task)localDetector()
+      }
+      task.onmessage=({data})=>{
+        if(worker!==task)return
+        if(data.error){localDetector();return}
+        if(data.message){progress(data.message);return}
+        if(data.ready){modelReady();return}
+        const owner=pending
+        pending=null
+        if(owner && owner===session)owner.receive(data)
+      }
+      task.postMessage({})
+    }catch{localDetector()}
+  }
   const edges=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]
   function stop(){
     control(null)
     label.style.removeProperty('--level')
     active=false;generation++;cancelAnimationFrame(frame)
     clearTimeout(timer)
-    controller?.abort()
-    worker?.terminate();worker=null
-    detector?.close();detector=null
+    session=null
     video.pause()
     video.srcObject?.getTracks().forEach(t=>t.stop())
     video.srcObject=null;preview.hidden=true
@@ -168,14 +254,14 @@ export function handControl({toast,control,celebrate}){
       overlay(result.landmarks)
       const {mode,spin}=signal
       control(signal)
-      const action=mode==='open'?'散开':mode==='fist'?'聚合':mode==='pinch'?'许愿':''
+      const action=mode==='open'?'散开':mode==='fist'?'聚合':mode==='pinch'?'许愿':mode==='victory'?'比耶':''
       const speed=spin>0?'转速 '+Math.round(spin*100)+'%':''
       const text=[action,speed].filter(Boolean).join(' · ')||'保持姿态'
       if(label.textContent!==text)label.textContent=text
       label.style.setProperty('--level',spin)
       if(signal.wish && now-lastWish>1800){celebrate();lastWish=now}
     }
-    let busy=false,ready=false,seenFrame=false,requestedAt=0
+    let seenFrame=false,requestedAt=0
     const current=()=>generation===id
     function fail(reason){
       if(!current())return
@@ -186,16 +272,20 @@ export function handControl({toast,control,celebrate}){
       if(!current())return
       clearTimeout(timer)
       label.textContent=message
-      timer=setTimeout(()=>fail(message+'超时'),ms)
+      timer=setTimeout(()=>{
+        if(!current())return
+        // A stalled first frame must not keep the next session waiting.
+        if(session && pending)unload()
+        fail(message+'超时')
+      },ms)
     }
     function loaded(){
       if(!current())return
-      ready=true
+      seenFrame=false
       stage('等待摄像头画面',12000)
     }
     function receive(result){
       if(!current())return
-      busy=false
       if(!seenFrame){
         seenFrame=true
         clearTimeout(timer)
@@ -204,65 +294,41 @@ export function handControl({toast,control,celebrate}){
       }
       process(result,performance.now())
     }
-    async function localDetector(){
-      if(!current())return
-      worker?.terminate();worker=null
-      ready=false;busy=false;seenFrame=false
-      stage('切换兼容模式')
-      try{
-        const {createDetector}=await import('./gesture-model.js')
-        if(!current())return
-        const instance=await createDetector(stage,controller.signal)
-        if(!current()){instance.close();return}
-        detector=instance
-        loaded()
-      }catch(e){fail(e.message?.startsWith('缺少')?e.message:'模型初始化失败')}
-    }
-    function prepare(){
-      if(!window.Worker||!window.OffscreenCanvas||!window.createImageBitmap)return localDetector()
-      stage('启动识别线程')
-      try{
-        const task=worker=new Worker(new URL('./gesture-worker.js',import.meta.url))
-        task.onerror=e=>{
-          e.preventDefault()
-          if(current()&&worker===task)localDetector()
-        }
-        task.onmessage=({data})=>{
-          if(!current()||worker!==task)return
-          if(data.error){localDetector();return}
-          if(data.message){stage(data.message);return}
-          if(data.ready){loaded();return}
-          receive(data)
-        }
-        task.postMessage({})
-      }catch{localDetector()}
-    }
     function loop(now){
       if(!current())return
       try{
-        if(ready && !busy && now-lastTime>50 && video.readyState>=2 && video.currentTime!==lastVideo){
+        if(ready && !pending && now-lastTime>50 && video.readyState>=2 && video.currentTime!==lastVideo){
           lastTime=now;lastVideo=video.currentTime
           if(!seenFrame)stage('识别首帧',16000)
           if(worker){
-            busy=true;requestedAt=now
+            pending=session;requestedAt=now
             const task=worker
             createImageBitmap(video).then(bitmap=>{
-              if(!current()||worker!==task){bitmap.close();return}
+              if(!current()||worker!==task){
+                if(worker===task)pending=null
+                bitmap.close()
+                return
+              }
               task.postMessage({bitmap,time:now},[bitmap])
-            }).catch(()=>{if(worker===task)localDetector()})
+            }).catch(()=>{
+              if(worker!==task)return
+              pending=null
+              if(current())localDetector()
+            })
           }else receive(detector.detectForVideo(video,now))
         }
         // A slow inference is still a frame in flight. Only release on a
         // missing hand or a camera that has stopped delivering frames.
-        if((missingSince!==null && now-missingSince>170)||(!busy && now-lastTime>450))release()
-        if(seenFrame && ((busy && now-requestedAt>7000)||now-lastTime>10000)){
-          fail('摄像头画面中断');return
+        if((missingSince!==null && now-missingSince>170)||(!pending && now-lastTime>450))release()
+        if(ready && seenFrame && pending && now-requestedAt>7000){
+          modelError('手势识别中断');return
         }
+        if(ready && seenFrame && now-lastTime>10000){fail('摄像头画面中断');return}
         frame=requestAnimationFrame(loop)
-      }catch{fail('手势识别中断')}
+      }catch{modelError('手势识别中断')}
     }
     try{
-      controller=new AbortController()
+      preload()
       stage('等待摄像头授权',30000)
       const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:480},height:{ideal:360},facingMode:'user'},audio:false})
       if(!current()){stream.getTracks().forEach(t=>t.stop());return}
@@ -271,7 +337,13 @@ export function handControl({toast,control,celebrate}){
       // Some mobile browsers deliver frames before the play promise resolves.
       // Start inference as soon as the first usable video frame arrives.
       video.play().catch(()=>fail('摄像头预览失败'))
-      prepare()
+      clearTimeout(timer)
+      session={fail,receive,loaded}
+      if(ready)loaded()
+      else{
+        preload()
+        label.textContent=status
+      }
       frame=requestAnimationFrame(loop)
     }catch(error){
       if(!current())return
@@ -279,5 +351,6 @@ export function handControl({toast,control,celebrate}){
       toast(error.name==='NotAllowedError'?'未获摄像头权限，仍可点按和拖动':error.name==='NotFoundError'?'未找到摄像头，仍可点按和拖动':'摄像头未能开启，点手掌重试')
     }
   }
-  return {toggle,stop}
+  function dispose(){stop();unload()}
+  return {toggle,stop,preload,dispose}
 }
